@@ -14,6 +14,15 @@
 # the repository is public. Do not switch to macos-26-large / -xlarge: those
 # are charged even on public repositories.
 #
+# Capacity fallback: GitHub's macOS arm64 pool is intermittently unable to
+# allocate a machine, and a job that never starts is cancelled after ~15
+# minutes ("The job was not acquired by Runner of type hosted"). A repository
+# variable MACOS_RUNNER lets the owner switch labels without editing this
+# file; when it is unset the label is macos-26. The only supported alternative
+# is macos-26-intel: same macOS 26 image, same Xcode 26.x, still a free
+# standard runner (it builds on Intel, so it is slower). Never point this at a
+# -large or -xlarge label.
+#
 # Xcode: the newest installed Xcode 26.x, chosen by scripts/select-xcode.sh.
 # The exact version is printed in every log. There is no fallback to another
 # major version on purpose.
@@ -66,11 +75,15 @@ jobs:
   # ---------------------------------------------------------------------------
   validate:
     name: Validate (simulator build + tests)
-    runs-on: macos-26
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@v4
+
+      - name: Report the runner
+        run: |
+          echo "Runner: ${RUNNER_LABEL:-unknown} / ${ImageOS:-unknown}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Select Xcode 26
         run: ./scripts/select-xcode.sh "${XCODE_MAJOR}"
@@ -160,7 +173,7 @@ jobs:
   # ---------------------------------------------------------------------------
   build-ipa:
     name: Build IPA
-    runs-on: macos-26
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
     timeout-minutes: 90
     needs: validate
     # Never on a pull request: PRs (especially from forks) must not reach

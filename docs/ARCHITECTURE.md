@@ -122,6 +122,7 @@ cannot break the first app's build: each run builds exactly one app.
 | Decision | Why | Revisit when |
 | --- | --- | --- |
 | `macos-26` pinned | Reproducible; `macos-latest` moves | GitHub retires macos-26 |
+| `MACOS_RUNNER` variable, default `macos-26` | GitHub's arm64 macOS pool intermittently fails to allocate a machine and cancels the job after ~15 minutes with no step run. The variable switches to `macos-26-intel` (same image, same Xcode 26, free) without editing YAML; unset, the label is `macos-26` | GitHub fixes arm64 capacity |
 | Xcode 26.x discovered at runtime | Patch versions change without notice | Xcode 27 becomes mandatory (Apr 2027) |
 | Unsigned IPA via Payload zip | `-exportArchive` is designed to sign | A future Xcode changes archive layout |
 | Manual signing only in CI | Automatic signing + `-allowProvisioningUpdates` silently creates certificates | Team adopts fastlane match |
@@ -151,5 +152,6 @@ cannot break the first app's build: each run builds exactly one app.
   licences before a single line compiles. Accepting one is a deliberate
   `--allow-licence` decision, never a default.
 - Runner capacity is not a security control: if a job is cancelled before it
-  starts ("not acquired by Runner of type hosted"), nothing ran. Re-run it.
-  Never treat a cancelled job as a passing one.
+  starts ("not acquired by Runner of type hosted"), nothing ran. Re-run it, or
+  switch `MACOS_RUNNER` to `macos-26-intel`. Never treat a cancelled job as a
+  passing one, and never point `MACOS_RUNNER` at a charged `-large` label.

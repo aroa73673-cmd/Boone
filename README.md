@@ -202,6 +202,12 @@ Enforced by the scripts, not just documented:
 - **Do not switch to `macos-26-large` / `-xlarge`.** Those are *larger* runners
   and are charged even on public repositories. This workflow uses `macos-26`
   only.
+- **If macOS arm64 capacity is unavailable**, GitHub queues the job and then
+  cancels it without running a step. Set the repository variable
+  `MACOS_RUNNER` to `macos-26-intel` (Settings → Secrets and variables →
+  Actions → **Variables**) to use the Intel macOS 26 image instead — same
+  Xcode 26, also a free standard runner. Remove the variable to go back to
+  `macos-26`. Never set it to a `-large` or `-xlarge` label.
 - **No paid services.** Nothing here calls a paid API. The only optional money
   in the whole system is Apple's Developer Program, and only if you want a
   signed IPA.
@@ -282,7 +288,7 @@ end to end and to be copied.
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| Job cancelled, no steps ran, *"not acquired by Runner of type hosted"* | GitHub had no macOS arm64 capacity | Re-run the job; nothing was built |
+| Job cancelled, no steps ran, *"not acquired by Runner of type hosted"* | GitHub had no macOS arm64 capacity | Re-run the job, or set the repository variable `MACOS_RUNNER=macos-26-intel` (nothing was built either way) |
 | *"App 'x' is not in apps/registry.json"* | Slug typo, or the app was never registered | Run `./scripts/add-app.sh`, or fix `app:` in the run |
 | *"has no project/scheme yet (status: ...)"* | Registered but not finished | Set `project`, `scheme` and `status: active` in the registry |
 | *"no licence file found"* | Upstream has no licence | Not buildable: ask the author, or choose another project |

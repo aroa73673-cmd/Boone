@@ -255,7 +255,19 @@ need("push:" in text and "pull_request:" in text, "push and pull_request trigger
 for field in ("app:", "build_unsigned:", "build_signed:", "export_method:"):
     need(field in text, f"dispatch input missing: {field}")
 
-need(text.count("runs-on: macos-26") >= 2, "both jobs must run on macos-26 (found fewer than 2)")
+# Both jobs must target the macOS 26 image. The label may be overridden by the
+# MACOS_RUNNER repository variable (GitHub's arm64 capacity sometimes cannot
+# allocate a machine), but the default — and therefore the unconfigured state —
+# must be macos-26.
+runners = re.findall(r"runs-on: (.+)", text)
+need(len(runners) >= 2, "expected one runs-on per job")
+for entry in runners:
+    entry = entry.strip()
+    if entry == "macos-26":
+        continue
+    if entry == "${{ vars.MACOS_RUNNER || 'macos-26' }}":
+        continue
+    problems.append(f"unexpected runner label '{entry}': jobs must target macos-26")
 need("needs: validate" in text, "build-ipa must depend on the validate job")
 need("if: github.event_name != 'pull_request'" in text,
      "build-ipa must be gated off pull_request")
