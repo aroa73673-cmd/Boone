@@ -162,6 +162,12 @@ jobs:
             exit 1
           fi
           echo "Using simulator ${UDID}"
+          # Boot it explicitly and wait: otherwise xcodebuild sits silently for
+          # several minutes on a cold runner, which looks like a hang and gives
+          # no progress in the log.
+          xcrun simctl boot "${UDID}" 2>/dev/null || true
+          xcrun simctl bootstatus "${UDID}" -b
+          echo "Simulator booted."
           xcodebuild test \
             -project "${PROJECT_PATH}" \
             -scheme "${SCHEME_NAME}" \
