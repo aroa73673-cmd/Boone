@@ -34,35 +34,61 @@ app — not a one-off script for one app.
 ## Components
 
 ```
-apps/registry.json          <- the single source of truth for "which apps exist"
-  apps/<slug>/build.json    <- per-app build configuration
+apps/registry.json          <- THE single source of truth: every field the
+                               pipeline needs, for every app
+  apps/<slug>/README.md     <- what this app is
+  apps/<slug>/SOURCE.md     <- generated: licence, URL, pinned ref, resolved commit
+  apps/<slug>/patches/      <- numbered modifications (001-*.patch)
+  apps/<slug>/src/          <- fetched upstream source (git-ignored)
 BooneApp/ + BooneApp.xcodeproj
                             <- reference app (the pattern every app copies)
-.github/workflows/ios-build.yml
-                            <- validate -> archive -> unsigned/signed IPA
+.github/workflows/
+  ios-build.yml             <- validate -> fetch -> patch -> archive -> IPA
+  fetch-source.yml          <- inspect a ref, open a PR that moves the pin
 scripts/
+  validate.sh               <- repository checks; no secrets, no Xcode needed
   select-xcode.sh           <- newest Xcode 26.x, or a loud failure
+  fetch-source.sh           <- public-only fetch, licence gate, commit pinning
+  apply-patches.sh          <- ordered patches, stop on first failure
   setup-signing.sh          <- temp keychain + .p12 + profile, secrets only
   build-ipa.sh              <- archive + export (unsigned Payload zip /
                                signed -exportArchive)
-  add-app.sh                <- scaffold + register a new app
+  add-app.sh                <- register a new app without editing YAML
 config/ExportOptions-*.plist
                             <- templates only; real plist is generated at build time
+docs/PATCHES.md             <- patch format, order, review, removal
 ```
+
+### Why there is no `apps/<slug>/config.json`
+
+The app configuration lives in **one** place: `apps/registry.json`. An earlier
+draft kept a per-app `config.json` as well, but two copies of the same facts
+drift — and when they drift, the workflow builds something nobody reviewed.
+The per-app directory holds only what is genuinely app-specific: the notes
+(`README.md`), the patches, and the fetched source. The registry defines the
+app; `apps/<slug>/README.md` explains it.
 
 ## Data flow
 
 ```
 push / workflow_dispatch (app slug)
   → validate job:  resolve app from registry
+                    → validate.sh (structure, schema, YAML, secrets)
+                    → if the app's source is remote: fetch-source.sh
+                    → apply-patches.sh
                     → xcodebuild build (Simulator, unsigned)
-                    → xcodebuild test  (Simulator, unsigned)
+                    → xcodebuild test  (one concrete simulator; 'generic'
+                      cannot run tests)
   → build-ipa job: resolve app from registry
+                    → fetch the pinned source + apply patches
                     → check signing secrets (presence only, no decoding)
                     → if signed requested: setup-signing.sh
                     → build-ipa.sh --unsigned  → build/<Scheme>-unsigned.ipa
+                      (verified as a real ZIP with Payload/<App>.app)
                     → build-ipa.sh --signed    → build/export/*.ipa
                     → upload-artifact (30-day retention)
+  → fetch-source.yml (manual): inspect a new ref, licence-check it, and open a
+                    pull request that moves the pin. Never pushes to main.
 ```
 
 The two jobs are separate on purpose: validation runs on every pull
@@ -102,6 +128,10 @@ cannot break the first app's build: each run builds exactly one app.
 | No TestFlight upload by default | Needs an App Store Connect API key; the signed IPA is the handoff point | User wants TestFlight |
 | Deployment target iOS 17.0 | Above Apple's minimum (iOS 13); Swift 6 + modern SwiftUI | User needs older devices |
 | Swift 6, MVVM, ObservableObject | Modern, testable, familiar | — |
+| Registry is the only app configuration | Two copies drift; drift builds unreviewed code | Never — this is a correctness decision |
+| Licence gate inside `fetch-source.sh`, not in the reviewer's head | A missing licence means "all rights reserved"; copyleft cannot ship through the App Store | A build system that can legally distribute GPL apps |
+| Patches instead of editing fetched source | The upstream copy must stay pristine; changes must be reviewable | The app diverges too far to keep tracking upstream (fork instead) |
+| `xcodebuild test` picks a real simulator at run time | `generic/platform=iOS Simulator` builds but cannot run tests | — |
 
 ## Threat model (short)
 
@@ -113,3 +143,13 @@ cannot break the first app's build: each run builds exactly one app.
   job does not run on `pull_request`, and fork PRs receive no secrets.
 - The unsigned IPA is not a trust boundary: anyone can build it, and
   it cannot install without re-signing.
+- Supply chain: a remote app is built from a pinned commit recorded in
+  `SOURCE.md`, not from a moving branch. A 40-character pin that resolves to a
+  different commit fails the build, so a force-push upstream cannot silently
+  change what is compiled.
+- Licensing: `fetch-source.sh` refuses missing, unknown, changed and copyleft
+  licences before a single line compiles. Accepting one is a deliberate
+  `--allow-licence` decision, never a default.
+- Runner capacity is not a security control: if a job is cancelled before it
+  starts ("not acquired by Runner of type hosted"), nothing ran. Re-run it.
+  Never treat a cancelled job as a passing one.

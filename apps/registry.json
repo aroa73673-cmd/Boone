@@ -1,14 +1,29 @@
 {
+  "version": 2,
+  "description": "Single source of truth for every app this system can build. The workflow reads this file at run time, so adding an app never means editing YAML. Add apps with ./scripts/add-app.sh.",
+  "default_app": "boone",
   "apps": [
     {
-      "bundle_id": "com.boone.app",
+      "slug": "boone",
       "name": "Boone",
+      "status": "active",
+      "source_mode": "local",
+      "source_url": "",
+      "source_ref": "",
+      "source_licence": "own-work (in-repository)",
       "project": "BooneApp.xcodeproj",
       "scheme": "BooneApp",
-      "slug": "boone",
-      "status": "active"
+      "bundle_id": "com.boone.app",
+      "export_method": "ad-hoc",
+      "patches": [],
+      "build_settings": {
+        "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
+        "SWIFT_VERSION": "6.0"
+      },
+      "permitted_overrides": [
+        "CURRENT_PROJECT_VERSION",
+        "MARKETING_VERSION"
+      ]
     }
-  ],
-  "description": "Registry of every app the Boone build system can build. The workflow reads this file to resolve an app slug. Add apps with ./scripts/add-app.sh — do not edit the workflow to add an app.",
-  "version": 1
+  ]
 }

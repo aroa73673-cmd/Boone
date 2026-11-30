@@ -1,106 +1,144 @@
-# Adding a new app
+# Adding an app
 
-This system is built so that adding a second (or tenth) app never
-breaks the first. The rule is simple: **an app is a registry entry
-plus a project — never a workflow edit.**
+The rule is simple: **an app is a registry entry plus a project — never a
+workflow edit.** Everything below happens without opening
+`.github/workflows/ios-build.yml`.
 
-## Step 1 — Scaffold
+There are two kinds of app:
+
+| Kind | `source_mode` | Meaning |
+| --- | --- | --- |
+| Local | `local` | The source is in this repository (like `boone` itself, or a project you added under `apps/<slug>/`) |
+| Remote | `remote` | The source is a public upstream repository, pinned to a tag or commit and fetched at build time |
+
+## Step 1 — Register the app
 
 ```bash
-./scripts/add-app.sh MyCoolApp com.example.mycoolapp
+# Local app (you will add its Xcode project yourself)
+./scripts/add-app.sh mycoolapp "My Cool App"
+
+# Remote app (public upstream repository, pinned)
+./scripts/add-app.sh notesapp "Notes App" \
+  --source-url https://github.com/example/notesapp \
+  --source-ref 3f9a2c1d4b5e6f708192a3b4c5d6e7f8091a2b3c
 ```
 
-This creates:
+The script:
 
+- validates the slug (`lowercase`, digits, dashes) and refuses a slug that
+  already exists — in the registry *or* on disk;
+- creates `apps/<slug>/` with `README.md`, `patches/` and `src/`;
+- appends exactly one entry to `apps/registry.json` and leaves every other app
+  untouched;
+- re-reads the registry to prove it is still valid JSON;
+- never overwrites existing source, and never edits the workflow.
+
+Options: `--bundle-id`, `--source-url`, `--source-ref`, `--scheme`,
+`--project`, `--export-method`.
+
+## Step 2 — Give the app a project and a licence-checked source
+
+**Local apps:** put the Xcode project in place, then set `project` and
+`scheme` in `apps/registry.json`.
+
+**Remote apps:** fetch it. This is where the licence gate runs:
+
+```bash
+./scripts/fetch-source.sh --app notesapp
 ```
-apps/mycoolapp/
-  Sources/MycoolappApp.swift        # @main entry (skeleton)
-  Sources/MycoolappContentView.swift # first view (skeleton)
-  build.json                        # per-app build configuration
-```
 
-…and appends the app to `apps/registry.json` with status
-`"scaffolded"`. It does not touch `BooneApp/`, any other app, or the
-workflow. Running it twice for the same slug is an error, not a
-duplicate.
+It refuses to continue when:
 
-If you omit the bundle ID it defaults to `com.boone.<slug>`.
+- the repository is not publicly reachable (no credentials are ever used);
+- there is **no licence** (that means "all rights reserved" — it cannot
+  legally be redistributed);
+- the licence is unrecognised and a human has not confirmed it;
+- the licence is GPL, AGPL or LGPL (copyleft is incompatible with App Store
+  and TestFlight distribution, because Apple's terms add restrictions the
+  licence forbids);
+- the licence **changed** since it was last reviewed;
+- a 40-character pin no longer resolves to the same commit;
+- the source contains no `.xcodeproj`, `.xcworkspace` or `Package.swift`.
 
-## Step 2 — Give the app a real Xcode project
+Acceptable without any extra step: MIT, Apache-2.0, BSD-2-Clause,
+BSD-3-Clause, ISC, MPL-2.0, Unlicense, 0BSD, Zlib.
+Anything else needs a deliberate `--allow-licence <SPDX-ID>` after you have
+read the licence.
 
-The scaffold is source only — it has no `.xcodeproj` yet, and the
-workflow will refuse to build it until one exists (the resolve step
-fails with a named error). Two ways to get one:
+The result is written to `apps/<slug>/SOURCE.md`: URL, pinned ref, resolved
+commit, licence and fetch time. That file is the audit trail, and it is
+committed — so the repository always states exactly which code it builds.
 
-**A. Copy the reference project (recommended for a SwiftUI app).**
-Copy `BooneApp.xcodeproj` to `apps/mycoolapp/Mycoolapp.xcodeproj`,
-open it in Xcode on a Mac (or edit `project.pbxproj` carefully), and
-rename the target, scheme, bundle ID and source paths to the new app.
-The BooneApp project is the template: iOS 17+, Swift 6, MVVM.
-
-**B. Point at an existing project.** If the app already has an Xcode
-project (e.g. an open-source app you forked), put its path in
-`build.json` instead of creating one:
+## Step 3 — Point the registry at the real project
 
 ```json
 {
-  "slug": "mycoolapp",
-  "name": "MyCoolApp",
-  "bundle_id": "com.example.mycoolapp",
-  "project": "apps/mycoolapp/MyCoolApp.xcodeproj",
-  "scheme": "MyCoolApp",
-  "deployment_target": "17.0",
-  "notes": ""
+  "slug": "notesapp",
+  "name": "Notes App",
+  "status": "active",
+  "source_mode": "remote",
+  "source_url": "https://github.com/example/notesapp",
+  "source_ref": "3f9a2c1d4b5e6f708192a3b4c5d6e7f8091a2b3c",
+  "source_licence": "MIT",
+  "project": "apps/notesapp/src/NotesApp.xcodeproj",
+  "scheme": "NotesApp",
+  "bundle_id": "com.example.notesapp",
+  "export_method": "ad-hoc",
+  "patches": [],
+  "build_settings": { "IPHONEOS_DEPLOYMENT_TARGET": "17.0" },
+  "permitted_overrides": ["CURRENT_PROJECT_VERSION"]
 }
 ```
 
-Then update the registry entry's `project` and `scheme` to match,
-and set `"status": "active"`.
+Use the paths `fetch-source.sh` printed (they are inside the fetched tree).
+`status` must be `active` before the workflow will build the app.
 
-## Step 3 — Build it
+## Step 4 — Modify it (optional)
 
-Push, then run the workflow with the new slug:
+Put numbered patches in `apps/<slug>/patches/` and list them in the registry's
+`"patches"` array. Format, ordering and failure behaviour are in
+[`PATCHES.md`](PATCHES.md).
 
-- **Actions → iOS Build → Run workflow → app: `mycoolapp`**
+## Step 5 — Validate and build
 
-The validate job builds and tests it on the simulator; the archive
-job exports its IPA. BooneApp's builds are unaffected — each run
-builds exactly one app.
+```bash
+./scripts/validate.sh
+```
 
-## Step 4 — Signing (optional, per app)
+Then, from an iPhone if that is all you have: **Actions → iOS Build → Run
+workflow → app: `notesapp`**. The validate job builds and tests it on the
+simulator; the build job produces the IPA. Each run builds exactly one app, so
+a broken second app cannot break the first.
 
-Signing is per bundle ID. A new app needs its own provisioning
-profile for its own bundle ID. The five secrets are repo-wide, so a
-second app needs either:
+## Signing a second app
 
-- a separate profile/certificate per app (store them under different
-  secret names and pass them in — the workflow currently reads the
-  five standard names, so for now use one signing identity per repo),
-  **or**
-- the same distribution certificate with a profile for the new
-  bundle ID, swapping `PROVISIONING_PROFILE_BASE64` /
-  `PROFILE_NAME` / `BUNDLE_ID` before the run.
+Signing is per bundle ID. The five secrets are repo-wide, which is a known
+limitation of the current model: a second app needs either
 
-This is a known limitation of the v1 signing model: one signing
-identity per repository. It is documented here rather than hidden.
-Per-app signing (GitHub Environments, one environment per app) is the
-planned v2 improvement — see `docs/ARCHITECTURE.md` decisions log.
+- the same distribution certificate plus a provisioning profile for its own
+  bundle ID, swapping `PROVISIONING_PROFILE_BASE64` / `PROFILE_NAME` /
+  `BUNDLE_ID` before the run, or
+- per-app signing via GitHub Environments (the planned v2 improvement).
+
+Unsigned builds need none of this.
 
 ## Checklist
 
 - [ ] `./scripts/add-app.sh` run; `apps/<slug>/` exists
-- [ ] Xcode project exists and opens (or `build.json` points at one)
-- [ ] `apps/registry.json` entry has `project`, `scheme`, status `active`
-- [ ] `git push`, workflow run with `app: <slug>` is green
-- [ ] (signed only) provisioning profile exists for the new bundle ID
-- [ ] BooneApp still builds (run the workflow with `app: boone`)
+- [ ] Remote: `./scripts/fetch-source.sh --app <slug>` succeeded and
+      `apps/<slug>/SOURCE.md` records a licence and a commit
+- [ ] `project`, `scheme`, `bundle_id` set; `status` is `active`
+- [ ] `./scripts/validate.sh` passes
+- [ ] Workflow run with `app: <slug>` is green, artifact downloaded
+- [ ] `boone` still builds (run with `app: boone`)
 
 ## What not to do
 
-- Do not copy `.github/workflows/ios-build.yml` per app. One
-  workflow, many apps — that is the design.
-- Do not commit `.p12`, `.mobileprovision`, certificates or keys.
-  `.gitignore` blocks them; the workflow reads them only from
-  Secrets.
-- Do not edit `BooneApp/` to add a new app. New apps live under
-  `apps/<slug>/`.
+- Do not copy `.github/workflows/ios-build.yml` per app. One workflow, many
+  apps — that is the point of the registry.
+- Do not commit `.p12`, `.mobileprovision`, certificates, keys or `.env`
+  files. `.gitignore` blocks them and the validator fails if one is tracked.
+- Do not commit fetched source into `apps/<slug>/src/` — it is ignored on
+  purpose. The pin and `SOURCE.md` are the record.
+- Do not build closed-source App Store apps from their IPA. An IPA contains a
+  compiled, encrypted binary, not source. See the README's limitations.

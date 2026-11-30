@@ -1,193 +1,304 @@
-# Boone — Reusable iOS Build Foundation
+# Boone — a reusable iOS build system
 
 > **Build iOS apps on a cloud Mac. No Mac required. Sign the IPA yourself.**
 
-Boone is a reusable foundation for preparing iOS source code and building
-IPAs with **GitHub Actions macOS runners** — a real Mac in the cloud, for
-the length of one build job, that you never have to own, maintain or pay
-for (public repositories are free on GitHub Actions).
+Boone turns a public GitHub repository into an iOS build factory. GitHub spins
+up a real Mac for the length of one job, runs Xcode 26, builds the app, and
+hands back an `.ipa` file you download from your phone. You never own, rent or
+maintain a Mac, and on a public repository the macOS minutes are free.
 
-This is **not** a one-app demo. It is a template system:
+It is a *system*, not a single app:
 
-- a proper SwiftUI reference app (`BooneApp`) with MVVM structure,
-- one workflow (`.github/workflows/ios-build.yml`) that validates, tests,
-  archives and exports an IPA for **any** app registered in `apps/`,
-- scripts that select Xcode, build, sign and export — with clear errors,
-- signing that only ever comes from GitHub Secrets, never from files,
-  chat, or the repository.
+- a working SwiftUI reference app (`BooneApp`, MVVM, with unit tests),
+- one workflow that builds **any** app registered in `apps/registry.json` —
+  adding an app never means editing YAML,
+- legal source handling: public, licence-checked, pinned to an exact commit,
+- ordered patches so your modifications are reviewable instead of hand-edited,
+- signing only from GitHub Secrets, never from a file in the repo.
 
 ## How it works
 
 ```
-push to main (or Run workflow)
-  └─ GitHub spins up a macOS 26 runner (Apple Silicon, Xcode 26.x)
-       ├─ 1. validate: build + unit tests on the iOS Simulator, unsigned
-       ├─ 2. archive:  xcodebuild archive, CODE_SIGNING_ALLOWED=NO
-       ├─ 3a. unsigned IPA: zip the .app into Payload/ → BooneApp-unsigned.ipa
-       └─ 3b. signed IPA (only if ALL signing secrets are set):
-              temp keychain + .p12 + provisioning profile
-              → xcodebuild -exportArchive → BooneApp-signed.ipa
-  └─ both IPAs uploaded as workflow artifacts, downloadable from the run
+push to main, or Actions → Run workflow
+  └─ GitHub starts a macOS 26 runner (Apple Silicon, Xcode 26.x)
+       ├─ validate:  repository checks → simulator build → unit tests
+       │             (no secrets: safe for forks)
+       └─ build-ipa: fetch the pinned source → apply patches → archive
+                     ├─ unsigned IPA   (default, no Apple account needed)
+                     └─ signed IPA     (only if you asked and set 5 secrets)
+  └─ artifact on the run: BooneApp-unsigned.ipa (30 days)
 ```
 
-The **unsigned IPA** is the default output. It is not installable as-is —
-you re-sign it yourself on your iPhone with your own signing (that's the
-point: Boone never holds your certificates). The **signed IPA** is produced
-only when you have configured the signing secrets in the repo.
-
-## Requirements
+## What you need
 
 | Need | Notes |
 | --- | --- |
-| GitHub account + this repo | Public repo = free macOS minutes |
-| Source code of the app | **This system works from source.** See Limitations |
-| Apple Developer Program ($99/yr) | Only for *signed* distribution / App Store. Not needed for unsigned builds or simulator validation |
-| Your own signing (certificate + provisioning profile) | Only for the signed path; stored as GitHub Secrets, never in the repo |
+| A GitHub account and this repository | **Public** repository = free, unlimited standard macOS runners |
+| Source code for the app | This system builds from source — see Limitations |
+| Apple Developer Program (£99/yr) | Only for a *signed* IPA (installing on a real iPhone, TestFlight, App Store). Not needed for unsigned builds, simulator builds or tests |
+| Your certificate + provisioning profile | Only for the signed path; stored as GitHub Secrets |
 
 No Mac. No paid CI service. No secrets in chat.
 
-## Quick start
+## Quick start — from an iPhone
 
-1. Push this repo to GitHub (see the push instructions the maintainer
-   gives you — this foundation is delivered locally first, for review).
-2. Open the **Actions** tab → **iOS Build** → **Run workflow**.
-   - `app`: `boone` (the reference app; see `apps/registry.json`)
+1. Open the repository in Safari on your iPhone.
+2. Tap **Actions** (you may need the desktop-style site: **aA → Request
+   Desktop Website**).
+3. Tap **iOS Build** → **Run workflow**.
+   - `app`: `boone`
    - `build_unsigned`: `true`
-   - `build_signed`: `false` unless signing secrets are set.
-3. Wait for the run. Download the artifact:
-   - `BooneApp-unsigned.ipa` — re-sign it yourself, then install.
-   - `BooneApp-signed.ipa` — only if signing secrets were configured.
+   - `build_signed`: `false` unless you have set the signing secrets
+4. Tap **Run workflow**, then open the new run and wait for both jobs to go
+   green. A cold macOS run takes roughly 10–20 minutes.
+5. Scroll to **Artifacts** at the bottom of the run page and tap
+   `BooneApp-unsigned.ipa` to download it (Safari saves it to Files).
 
-Every push to `main` and every pull request also runs the **validate**
-job (simulator build + unit tests, no signing, no secrets).
+The run page URL looks like
+`https://github.com/aroa73673-cmd/Boone/actions/runs/<number>` — bookmark it;
+every build appears there.
 
-## Adding your own app
+## Where the IPA is
 
-See [`docs/ADD-NEW-APP.md`](docs/ADD-NEW-APP.md). Short version:
+Artifacts are attached to each run, not to releases:
+
+**Actions → iOS Build → the run → Artifacts → `BooneApp-unsigned.ipa`**
+
+They are kept for 30 days. If the artifact is missing, the job failed *before*
+uploading — read the red step, never assume the file is just hard to find. The
+workflow and `build-ipa.sh` both fail loudly rather than report success without
+a file.
+
+## Unsigned vs signed
+
+| | Unsigned IPA | Signed IPA |
+| --- | --- | --- |
+| Needs an Apple account | No | Yes (Developer Program) |
+| Produced by default | Yes | Only if `build_signed: true` **and** all 5 secrets exist |
+| Installs on an iPhone as-is | **No** | Yes, if the profile covers that device |
+| Useful for | Archiving, inspecting, re-signing yourself, sideloading tools | TestFlight, Ad Hoc installs, App Store |
+
+An unsigned IPA is a real, complete app bundle — it is simply not
+cryptographically signed, so iOS refuses to install it. **Boone does not and
+cannot sign it for you without your certificate.** Sign it with your own
+certificate and provisioning profile (Sideloadly, Xcode on a borrowed Mac, or
+any service you trust), then install.
+
+## Adding an app
+
+Full guide: [`docs/ADD-NEW-APP.md`](docs/ADD-NEW-APP.md). Short version:
 
 ```bash
-./scripts/add-app.sh MyCoolApp com.example.mycoolapp
+./scripts/add-app.sh notesapp "Notes App" \
+  --source-url https://github.com/example/notesapp \
+  --source-ref 3f9a2c1d4b5e6f708192a3b4c5d6e7f8091a2b3c
+./scripts/fetch-source.sh --app notesapp
 ```
 
-That scaffolds `apps/mycoolapp/` (source skeleton + `build.json`) and
-registers the app in `apps/registry.json`. Then add its Xcode project
-(or point `build.json` at an existing one), push, and run the workflow
-with `app: mycoolapp`. The reference app keeps building untouched.
+The first command validates the slug, refuses a duplicate, creates
+`apps/notesapp/` and appends exactly one entry to `apps/registry.json`. The
+second fetches the pinned source **after checking its licence**. Then set the
+app's `project` and `scheme` in the registry, set `status` to `active`, and run
+the workflow with `app: notesapp`. Boone itself keeps building untouched.
 
-## Adding signing secrets (signed IPA)
+### The registry is the only configuration
 
-See [`docs/SIGNING.md`](docs/SIGNING.md). Short version — in the repo go
-to **Settings → Secrets and variables → Actions → New repository secret**:
+`apps/registry.json` holds every field the pipeline needs:
+
+| Field | Meaning |
+| --- | --- |
+| `slug` | Stable identifier used by the workflow (`app: <slug>`) |
+| `name` | Human name |
+| `status` | `active` builds; anything else is refused with a clear error |
+| `source_mode` | `local` (in this repo) or `remote` (fetched upstream) |
+| `source_url` / `source_ref` | Public https repository and the exact tag/commit |
+| `source_licence` | Recorded licence, checked on every fetch |
+| `project` / `scheme` | What `xcodebuild` is pointed at |
+| `bundle_id` | The app's identifier |
+| `export_method` | `ad-hoc`, `development` or `app-store-connect` |
+| `patches` | The numbered patch files expected for this app |
+| `build_settings` | Extra `KEY=VALUE` settings applied to the archive |
+| `permitted_overrides` | Settings the pipeline may override from a run input |
+
+## Pinning a source version
+
+A branch name is not a pin: `main` moves, and then a build you did not review
+ships. Pin a tag or, better, a 40-character commit:
+
+```json
+"source_ref": "3f9a2c1d4b5e6f708192a3b4c5d6e7f8091a2b3c"
+```
+
+If a 40-character pin ever resolves to a different commit — an upstream
+force-push — `fetch-source.sh` fails the build instead of silently compiling
+different code.
+
+To move a pin deliberately: **Actions → Fetch source**, with the app slug, the
+new ref, and `update_pin: true`. It fetches, re-runs the licence check, and
+opens a **pull request**. It never pushes to main and never builds unreviewed
+source. The resolved commit and licence land in `apps/<slug>/SOURCE.md`.
+
+## Adding modifications (patches)
+
+Full guide: [`docs/PATCHES.md`](docs/PATCHES.md).
+
+Patches live in `apps/<slug>/patches/` as `001-name.patch`, `002-name.patch`,
+and are applied in numeric order before every build:
+
+```bash
+./scripts/apply-patches.sh --app notesapp --check   # verify only
+./scripts/apply-patches.sh --app notesapp           # apply
+./scripts/apply-patches.sh --app notesapp --reverse # undo
+```
+
+The numbering must start at 001 and be contiguous, and the file list must match
+the app's `"patches"` array in the registry. The first failure stops the build
+with the patch named — conflicts are never ignored, and a patch is never
+applied twice.
+
+## Running validation
+
+```bash
+./scripts/validate.sh
+```
+
+Checks structure, shell syntax (`bash -n`), JSON, the registry schema, workflow
+YAML and structure, plist validity, the Xcode project, patch naming, and scans
+for committed secrets. It needs no secrets and no Xcode, and it prints
+`PASS` / `FAIL` / `SKIP` per check — a check it could not run is `SKIP`, never
+`PASS`. It also runs as the first step of both workflow jobs.
+
+## Signing (optional)
+
+Details and troubleshooting: [`docs/SIGNING.md`](docs/SIGNING.md). In the repo:
+**Settings → Secrets and variables → Actions → New repository secret**:
 
 | Secret | Value |
 | --- | --- |
-| `CERT_P12_BASE64` | `base64 -i YourDistribution.p12` (your distribution certificate **with its private key**, exported as .p12) |
+| `CERT_P12_BASE64` | `base64 -i YourDistribution.p12` (certificate **with its private key**) |
 | `CERT_PASSWORD` | The password you set when exporting the .p12 |
 | `PROVISIONING_PROFILE_BASE64` | `base64 -i YourProfile.mobileprovision` |
 | `TEAM_ID` | Your Apple Developer Team ID |
 | `BUNDLE_ID` | The app's bundle ID, e.g. `com.boone.app` |
-| `PROFILE_NAME` | (optional) The provisioning profile's name as shown in Apple Developer — defaults to the profile's own name |
+| `PROFILE_NAME` | *(optional)* profile name; read from the profile if unset |
 
-Rules that are enforced by the scripts, not just asked nicely:
+Enforced by the scripts, not just documented:
 
-- Secrets are read **only** inside the runner job, decoded into
-  `$RUNNER_TEMP`, and deleted when the job ends. The runner is
-  destroyed after the job, so nothing persists.
-- If any secret is missing or empty, the signed job is **skipped with
-  a clear message** — it never fails halfway through with a cryptic
-  `base64` or keychain error.
-- Never paste a certificate, password or token in chat, in an issue,
-  or in a file. If one ever leaks, revoke it in Apple Developer and
-  rotate it.
+- Secrets are read only inside the runner, decoded into `$RUNNER_TEMP`, and
+  deleted when the job ends (the runner is destroyed afterwards anyway).
+- If any secret is missing, the signed build **fails immediately with a named
+  error** — it never gets halfway and dies in a keychain error.
+- The signed job never runs on a pull request, so fork PRs cannot reach
+  signing material.
+- Never paste a certificate, password or token into chat, an issue or a file.
+  If one leaks, revoke it in Apple Developer and rotate the secret.
+
+## Avoiding unexpected charges
+
+- **Keep the repository public.** Standard GitHub-hosted runners — including
+  `macos-26` — are free and unlimited on public repositories. On a private
+  repository the same macOS minutes are billed (and count against your included
+  usage at roughly ten times the Linux rate).
+- **Do not switch to `macos-26-large` / `-xlarge`.** Those are *larger* runners
+  and are charged even on public repositories. This workflow uses `macos-26`
+  only.
+- **No paid services.** Nothing here calls a paid API. The only optional money
+  in the whole system is Apple's Developer Program, and only if you want a
+  signed IPA.
+- **Artifacts expire after 30 days**, so storage cannot accumulate quietly.
+- Check **Settings → Billing** if you ever make the repository private.
 
 ## Project layout
 
 ```
 BooneApp/                    SwiftUI reference app (MVVM)
-  BooneApp.swift             @main entry
-  Models/                    AppItem, BuildJob
-  Services/                  AppCatalogService, BuildService
-  ViewModels/                AppListViewModel, BuildsViewModel
-  Views/                     ContentView, AppListView, AppDetailView,
-                             BuildsView, SettingsView
-  Resources/Assets.xcassets  App icon + accent colour
-BooneApp.xcodeproj/          Xcode project (iOS 17+, Swift 6)
 BooneAppTests/               XCTest unit tests
-apps/                        Registry of every app this system builds
-  registry.json              { slug, name, bundle id, project, scheme }
-  <slug>/build.json          Per-app build configuration
+BooneApp.xcodeproj/          Xcode project (iOS 17+, Swift 6)
+apps/
+  registry.json              single source of truth for every app
+  boone/                     the reference app's patches/ and notes
+    patches/                 numbered modifications (001-*.patch)
+    src/                     fetched upstream source (git-ignored)
+    SOURCE.md                generated: licence, URL, resolved commit
 .github/workflows/
-  ios-build.yml              validate → archive → unsigned/signed IPA
+  ios-build.yml              validate → fetch → patch → archive → IPA
+  fetch-source.yml           licence-gated pin update, as a pull request
 scripts/
-  select-xcode.sh            Pick newest Xcode 26.x on the runner
-  build-ipa.sh               Archive + export (unsigned and signed)
-  setup-signing.sh           Temp keychain + .p12 + profile (secrets only)
-  add-app.sh                 Scaffold a new app
+  validate.sh                repository checks (no secrets, no Xcode)
+  select-xcode.sh            newest Xcode 26.x, or a loud failure
+  fetch-source.sh            public-only fetch, licence gate, commit pinning
+  apply-patches.sh           ordered patches, stop on first failure
+  build-ipa.sh               archive + export (unsigned or signed)
+  setup-signing.sh           temporary keychain + .p12 + profile
+  add-app.sh                 register an app without editing YAML
 config/
-  ExportOptions-unsigned.plist   Template (unsigned path uses Payload zip)
-  ExportOptions-signed.plist     Template (__PLACEHOLDER__ values only)
+  ExportOptions-unsigned.plist   template (unsigned path uses a Payload zip)
+  ExportOptions-signed.plist     template (placeholders only)
 docs/
-  ARCHITECTURE.md            Design, decisions, and why
-  ADD-NEW-APP.md             Adding a second, third, … app
-  SIGNING.md                 Signing, step by step
-RESEARCH.md                  Sources for every 2026 claim in this README
+  ARCHITECTURE.md            design decisions and why
+  ADD-NEW-APP.md             adding an app, step by step
+  PATCHES.md                 patch format, order, review, removal
+  SIGNING.md                 signing, step by step
+  VALIDATION.md              what is checked, and what is not
+RESEARCH.md                  sources for the platform claims
 ```
 
-## The reference app — what it actually does
+## The reference app
 
-`BooneApp` is a real, working SwiftUI app, not a "Hello, World":
+`BooneApp` is a real SwiftUI app, not a hello-world:
 
-- **Apps tab** — a catalogue of apps in the system (from
-  `AppCatalogService`), with search, sorting, favourites persisted in
-  `UserDefaults`, and a detail screen per app showing its build status.
-- **Builds tab** — a list of build jobs with status (queued / running /
-  succeeded / failed), durations, and a simulated refresh.
-- **Settings tab** — build configuration, signing status, and the
-  limitations of the system, shown in-app so the user can see them.
-- MVVM throughout: views own no data loading; view models own state;
-  services own data. Unit tests cover the view models and models.
+- **Apps** — a catalogue with search, sorting, favourites persisted in
+  `UserDefaults`, and a detail screen per app.
+- **Builds** — build jobs with status, durations and a refresh action.
+- **Settings** — build configuration, signing status and the system's
+  limitations, shown in-app.
 
-It exists to prove the pipeline end-to-end and to be copied: a new app
-starts from this structure, not from an empty project.
+MVVM throughout: views load nothing, view models own state, services own data.
+Unit tests cover the models and view models. It exists to prove the pipeline
+end to end and to be copied.
 
-## Limitations — read before you plan around this
+## Limitations — read before planning around this
 
-1. **Closed-source App Store apps cannot be rebuilt 1:1 from an IPA.**
-   An IPA contains a compiled, encrypted binary, not source code.
-   Decompilation gives reconstructed code without original names,
-   comments or SwiftUI structure. This system builds apps **from
-   source** — open-source apps, your own apps, or a new app written to
-   match an existing app's behaviour.
-2. **An unsigned IPA does not install on its own.** It must be
-   re-signed with a certificate + provisioning profile (yours, on your
-   iPhone) before installing.
-3. **No Mac = no Simulator interaction.** The pipeline builds and
-   *runs unit tests* on the simulator, but you cannot click around in
-   the Simulator GUI. A rented cloud Mac is the only way to get a
-   full interactive macOS desktop.
-4. **Apple's rules move.** Xcode 26 / iOS 26 SDK is mandatory for App
-   Store Connect since 28 Apr 2026; Apple has announced the iOS 27 SDK
-   from April 2027. This repo pins Xcode 26 by major version and prints
-   the exact version in every log, so the bump is a one-line change —
-   but someone still has to make it. See `RESEARCH.md`.
-5. **Builds are not free on private repos.** Public repos get free
-   macOS minutes; private repos consume included minutes at 10× the
-   Linux rate. Keep this repo public, or budget accordingly.
+1. **A closed-source App Store app cannot be rebuilt 1:1 from its IPA.** An IPA
+   contains a compiled, encrypted binary — not source, not comments, not
+   SwiftUI structure. This system builds from source: open-source apps, your
+   own apps, or a new app written to match behaviour.
+2. **An unsigned IPA does not install on its own.** It must be signed with a
+   certificate and provisioning profile first.
+3. **No Mac means no interactive Simulator.** The pipeline builds and runs unit
+   tests in the simulator; you cannot click around in it.
+4. **Apple's rules move.** Xcode 26 / iOS 26 SDK has been required for App
+   Store Connect since 28 April 2026, with the iOS 27 SDK announced for April
+   2027. The repo pins the Xcode major version in one place
+   (`XCODE_MAJOR: '26'`) and prints the exact version in every log, so bumping
+   it is a one-line change. See `RESEARCH.md`.
+5. **GitHub's macOS capacity is not infinite.** Jobs can queue and eventually be
+   cancelled without ever starting (*"The job was not acquired by Runner of type
+   hosted"*). That is capacity, not a broken repo: re-run the job.
+6. **One signing identity per repository.** A second app needs its own profile
+   for its own bundle ID, swapped into the same five secrets.
 
-## Validation status
+## Common errors
 
-Validated on Linux (this machine) — see the validation report the
-maintainer will attach when pushing:
-
-- YAML syntax, plist XML validity, `project.pbxproj` structure,
-  shell scripts (`bash -n`), no-secrets scan — all checked locally.
-- **Not validated here: the Mac build itself.** `xcodebuild` does not
-  exist on Linux. The first GitHub Actions run is the first real Mac
-  build, and its log is the evidence. Nothing in this repo claims a
-  Mac build has succeeded until that run is green.
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| Job cancelled, no steps ran, *"not acquired by Runner of type hosted"* | GitHub had no macOS arm64 capacity | Re-run the job; nothing was built |
+| *"App 'x' is not in apps/registry.json"* | Slug typo, or the app was never registered | Run `./scripts/add-app.sh`, or fix `app:` in the run |
+| *"has no project/scheme yet (status: ...)"* | Registered but not finished | Set `project`, `scheme` and `status: active` in the registry |
+| *"no licence file found"* | Upstream has no licence | Not buildable: ask the author, or choose another project |
+| *"detected GPL-3.0 ... will not build it"* | Copyleft licence | Not shippable through the App Store; choose a permissive project |
+| *"upstream licence changed"* | The pin moved to a differently licensed commit | Read the new licence, then re-run with `--allow-licence` |
+| *"pin mismatch"* | A 40-char pin no longer resolves to the same commit | Investigate the upstream rewrite; do not bypass it |
+| *"patch ... failed to apply"* | The pinned source moved, or the patch was edited | Re-fetch, rebase the patch, bump its number |
+| *"Could not find a destination ... Simulator"* | Runner image changed its device names | The workflow picks a device at run time; re-run and check the "Using simulator" line |
+| *"No codesigning identity found"* | `.p12` has no private key, or the certificate expired | Re-export the .p12 with its key; check expiry |
+| Artifact missing but jobs green | Should be impossible — upload uses `if-no-files-found: error` | Open the run log and the verification step; report it |
+| *"build_signed was requested but signing secrets are missing"* | Not all five secrets are set | Set them (docs/SIGNING.md) or run `build_signed: false` |
 
 ## Licence
 
-No licence file is included in this foundation. The maintainer should
-add one (e.g. MIT) before publishing, if they want the code to be
-reusable by others. Until then, all rights are reserved by the author.
+No licence file is included. All rights are reserved by the author until one is
+added. If you publish this repository for others to reuse, add a licence (MIT
+or Apache-2.0 fit this code) — and note that the licence of an *app you build*
+is whatever its upstream licence says, which `fetch-source.sh` records in
+`apps/<slug>/SOURCE.md`.

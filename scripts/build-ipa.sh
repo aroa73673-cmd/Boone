@@ -15,10 +15,13 @@
 #                       EXPORT_METHOD in the environment.
 #
 # Usage:
-#   ./scripts/build-ipa.sh [--signed|--unsigned] [--scheme NAME]
+#   ./scripts/build-ipa.sh [--signed|--unsigned] [--app SLUG] [--scheme NAME]
 #                          [--project PATH] [--configuration Release|Debug]
 #                          [--export-method ad-hoc|development|app-store-connect]
 #                          [--build-number N] [--output-dir DIR]
+#
+#   --app SLUG reads the app's project, scheme and build settings from
+#   apps/registry.json, so the registry stays the only source of truth.
 #
 # Environment (overrides, all optional unless signed):
 #   SCHEME, PROJECT, CONFIGURATION, EXPORT_METHOD, BUILD_NUMBER,
@@ -34,6 +37,7 @@ fail() { echo "ERROR (build-ipa): $*" >&2; exit 1; }
 [[ "$(uname -s)" == "Darwin" ]] || fail "macOS only (this machine is $(uname -s)). xcodebuild does not exist on Linux/Windows."
 
 MODE="unsigned"
+APP_SLUG=""
 SCHEME="${SCHEME:-BooneApp}"
 PROJECT="${PROJECT:-BooneApp.xcodeproj}"
 CONFIGURATION="${CONFIGURATION:-Release}"
@@ -45,6 +49,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --signed) MODE="signed"; shift ;;
     --unsigned) MODE="unsigned"; shift ;;
+    --app) APP_SLUG="$2"; shift 2 ;;
     --scheme) SCHEME="$2"; shift 2 ;;
     --project) PROJECT="$2"; shift 2 ;;
     --configuration) CONFIGURATION="$2"; shift 2 ;;
@@ -54,6 +59,33 @@ while [[ $# -gt 0 ]]; do
     *) fail "Unknown argument: $1 (see the header of this script for usage.)" ;;
   esac
 done
+
+# Build settings from the registry, applied to every xcodebuild invocation.
+# An empty array must not be expanded bare under bash 3.2 + `set -u`, hence
+# the ${arr[@]+...} guard.
+BUILD_SETTING_ARGS=()
+if [[ -n "${APP_SLUG}" ]]; then
+  [[ -f apps/registry.json ]] || fail "apps/registry.json not found; cannot resolve --app ${APP_SLUG}."
+  SETTINGS_FILE="$(mktemp)"
+  python3 - "${APP_SLUG}" > "${SETTINGS_FILE}" <<'PY' || { rm -f "${SETTINGS_FILE}"; fail "app '${APP_SLUG}' not found in apps/registry.json"; }
+import json, sys
+slug = sys.argv[1]
+with open("apps/registry.json", encoding="utf-8") as f:
+    registry = json.load(f)
+app = next((a for a in registry["apps"] if a.get("slug") == slug), None)
+if app is None:
+    sys.exit(1)
+for key, value in (app.get("build_settings") or {}).items():
+    print(f"{key}={value}")
+PY
+  while IFS= read -r setting; do
+    [[ -n "${setting}" ]] && BUILD_SETTING_ARGS+=("${setting}")
+  done < "${SETTINGS_FILE}"
+  rm -f "${SETTINGS_FILE}"
+  if [[ "${#BUILD_SETTING_ARGS[@]}" -gt 0 ]]; then
+    echo "Build settings (from registry): ${BUILD_SETTING_ARGS[*]}"
+  fi
+fi
 
 [[ -e "${PROJECT}" ]] || fail "Project not found: ${PROJECT}"
 command -v xcodebuild >/dev/null || fail "xcodebuild not found. Run scripts/select-xcode.sh first."
@@ -92,6 +124,7 @@ if [[ "${MODE}" == "signed" ]]; then
     DEVELOPMENT_TEAM="${TEAM_ID}" \
     CODE_SIGN_IDENTITY="Apple Distribution" \
     PROVISIONING_PROFILE_SPECIFIER="${PROFILE_NAME}" \
+    "${BUILD_SETTING_ARGS[@]+${BUILD_SETTING_ARGS[@]}}" \
     CURRENT_PROJECT_VERSION="${BUILD_NUMBER}"
 else
   xcodebuild archive \
@@ -104,6 +137,7 @@ else
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
     CODE_SIGN_IDENTITY="" \
+    "${BUILD_SETTING_ARGS[@]+${BUILD_SETTING_ARGS[@]}}" \
     CURRENT_PROJECT_VERSION="${BUILD_NUMBER}"
 fi
 
@@ -140,6 +174,20 @@ else
   cp -R "${APP_PATH}" "${STAGE_DIR}/Payload/"
   IPA_PATH="${OUTPUT_DIR}/${SCHEME}-unsigned.ipa"
   (cd "${STAGE_DIR}" && zip -qr "${OLDPWD}/${IPA_PATH}" Payload)
+  # A file called .ipa is not an IPA until it is proven to be one: verify the
+  # ZIP is readable and contains Payload/<App>.app before reporting success.
+  python3 - "${IPA_PATH}" <<'PY' || fail "Unsigned IPA is not a valid ZIP archive: ${IPA_PATH}"
+import sys, zipfile
+path = sys.argv[1]
+try:
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+except zipfile.BadZipFile as error:
+    raise SystemExit(f"bad zip: {error}")
+if not any(name.startswith("Payload/") and ".app/" in name for name in names):
+    raise SystemExit("archive has no Payload/<App>.app structure")
+print(f"Verified ZIP: {len(names)} entries, Payload/<App>.app present")
+PY
   echo "Unsigned IPA: ${IPA_PATH}"
   echo "NOTE: this IPA is unsigned. It will not install until you re-sign it with your own certificate and provisioning profile."
 fi

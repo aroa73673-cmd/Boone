@@ -1,0 +1,135 @@
+# Fetch source — inspect and (optionally) move an app's source pin.
+#
+# This workflow exists because changing what code gets built is a review
+# decision, not a chore. It runs on purpose only (manual dispatch) and it
+# never publishes anything:
+#
+#   * it fetches the requested ref for one app,
+#   * runs the same licence gate as a real build (unknown or copyleft
+#     licences are refused, and a licence *change* is refused unless it is
+#     explicitly accepted),
+#   * records the resolved commit in apps/<slug>/SOURCE.md, and
+#   * when update_pin is true, opens a pull request that moves the pin —
+#     it never pushes to main and never builds untrusted source silently.
+#
+# Linux runner on purpose: no Xcode is needed to fetch and inspect source, so
+# this costs nothing and starts quickly.
+
+name: Fetch source
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'App slug from apps/registry.json'
+        required: true
+        type: string
+      ref:
+        description: 'Ref to fetch (branch, tag or 40-char commit). Empty = use the pin in the registry.'
+        required: false
+        default: ''
+        type: string
+      update_pin:
+        description: 'Open a pull request that moves the pin to the resolved commit'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  fetch:
+    name: Fetch and verify source
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Validate app slug
+        env:
+          APP_SLUG: ${{ inputs.app }}
+        run: |
+          if ! printf '%s' "${APP_SLUG}" | grep -Eq '^[a-z][a-z0-9-]{0,40}$'; then
+            echo "::error::Invalid app slug '${APP_SLUG}'. Use lowercase letters, digits and dashes."
+            exit 1
+          fi
+          python3 - "${APP_SLUG}" <<'PY'
+          import json, sys
+          slug = sys.argv[1]
+          with open("apps/registry.json", encoding="utf-8") as f:
+              registry = json.load(f)
+          app = next((a for a in registry["apps"] if a["slug"] == slug), None)
+          if app is None:
+              print(f"::error::App '{slug}' is not registered in apps/registry.json.")
+              raise SystemExit(1)
+          if app.get("source_mode") != "remote":
+              print(f"::error::App '{slug}' uses local source (in this repository); there is nothing to fetch.")
+              raise SystemExit(1)
+          print(f"Fetching source for {app['name']} from {app['source_url']}")
+          PY
+
+      - name: Fetch and check the licence
+        id: fetch
+        env:
+          APP_SLUG: ${{ inputs.app }}
+          REQUESTED_REF: ${{ inputs.ref }}
+        run: |
+          if [ -n "${REQUESTED_REF}" ]; then
+            ./scripts/fetch-source.sh --app "${APP_SLUG}" --ref "${REQUESTED_REF}" --force
+          else
+            ./scripts/fetch-source.sh --app "${APP_SLUG}" --force
+          fi
+
+      - name: Show what was fetched
+        env:
+          APP_SLUG: ${{ inputs.app }}
+        run: |
+          cat "apps/${APP_SLUG}/SOURCE.md" >> "${GITHUB_STEP_SUMMARY}"
+          cat "apps/${APP_SLUG}/SOURCE.md"
+
+      - name: Open a pull request that moves the pin
+        if: inputs.update_pin && steps.fetch.outputs.source_mode == 'remote'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_SLUG: ${{ inputs.app }}
+          RESOLVED_COMMIT: ${{ steps.fetch.outputs.source_commit }}
+          SOURCE_LICENCE: ${{ steps.fetch.outputs.source_licence }}
+        run: |
+          set -euo pipefail
+          python3 - "${APP_SLUG}" "${RESOLVED_COMMIT}" "${SOURCE_LICENCE}" <<'PY'
+          import json, sys
+          slug, commit, licence = sys.argv[1], sys.argv[2], sys.argv[3]
+          with open("apps/registry.json", encoding="utf-8") as f:
+              registry = json.load(f)
+          app = next(a for a in registry["apps"] if a["slug"] == slug)
+          before = app.get("source_ref", "")
+          app["source_ref"] = commit
+          app["source_licence"] = licence
+          with open("apps/registry.json", "w", encoding="utf-8") as f:
+              json.dump(registry, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+          print(f"source_ref: {before} -> {commit}")
+          PY
+
+          BRANCH="source-update/${APP_SLUG}-${RESOLVED_COMMIT:0:12}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${BRANCH}"
+          git add apps/registry.json "apps/${APP_SLUG}/SOURCE.md"
+          git commit -m "Move ${APP_SLUG} source pin to ${RESOLVED_COMMIT:0:12}"
+          git push origin "${BRANCH}"
+
+          gh pr create \
+            --base main \
+            --head "${BRANCH}" \
+            --title "Move ${APP_SLUG} source pin to ${RESOLVED_COMMIT:0:12}" \
+            --body "Automated by the Fetch source workflow. Review the licence and the diff before merging: merging changes which code every future build uses.
+
+          - App: \`${APP_SLUG}\`
+          - Resolved commit: \`${RESOLVED_COMMIT}\`
+          - Licence: ${SOURCE_LICENCE}
+
+          The build was **not** run by this workflow. Merge this, then run iOS Build with \`app: ${APP_SLUG}\` to verify it still builds."

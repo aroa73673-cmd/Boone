@@ -22,9 +22,12 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 # Find all installed Xcode_<MAJOR>.*.app bundles, newest first.
-mapfile -t candidates < <(
-  ls -d /Applications/Xcode_"${MAJOR}".*.app 2>/dev/null | sort -V -r || true
-)
+# A while-read loop rather than `mapfile`: macOS still ships bash 3.2, which
+# has no mapfile, and this script must run under either bash.
+candidates=()
+while IFS= read -r candidate; do
+  [[ -n "${candidate}" ]] && candidates+=("${candidate}")
+done < <(ls -d /Applications/Xcode_"${MAJOR}".*.app 2>/dev/null | sort -V -r || true)
 
 if [[ "${#candidates[@]}" -eq 0 ]]; then
   echo "ERROR: No Xcode ${MAJOR}.x found in /Applications." >&2

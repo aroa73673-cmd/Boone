@@ -1,77 +1,92 @@
-# Validation report — Boone foundation
+# Validation
 
-Date: 2026-11-30. Validated on this Linux VM. The validator is
-`/tmp/validate_boone.py` (kept outside the repo so the repo stays
-clean; re-run it after any change by copying it back, or ask the
-maintainer to add it under `scripts/` if it should live in the repo).
+```bash
+./scripts/validate.sh
+```
 
-## What was validated here (all passed)
+The validator runs anywhere — the macOS runner, Linux, WSL — needs no
+secrets, no network and no Xcode, and exits non-zero if anything fails. It
+prints one `PASS` / `FAIL` / `SKIP` line per check.
 
-- **Workflow YAML** parses (PyYAML 6.0.1); jobs are exactly
-  `validate` + `build-ipa`; both run on `macos-26`; the `build-ipa`
-  job is gated off `pull_request`; triggers are push /
-  pull_request / workflow_dispatch.
-- **Plists** (`config/ExportOptions-*.plist`) are valid XML plists
-  (plistlib); the signed template contains only `__PLACEHOLDER__`
-  values.
-- **Asset catalog JSON** (3 files) and **`apps/registry.json`**
-  parse; the registry contains the `boone` app.
-- **`project.pbxproj`**: balanced braces/parens; 60 objects, every
-  referenced UUID defined; all 14 referenced Swift files exist on
-  disk; all 14 Swift files on disk are referenced; required settings
-  present (iOS 17.0 deployment target, Swift 6.0, bundle ID
-  `com.boone.app`, marketing version 1.0.0, app + unit-test targets,
-  `PBXContainerItemProxy` for the test dependency).
-- **Shell scripts**: `bash -n` clean for all four; all contain
-  `set -euo pipefail`; all are executable. `select-xcode.sh`,
-  `build-ipa.sh` and `setup-signing.sh` were run on Linux and
-  correctly exit 1 with a clear "macOS only" error instead of
-  pretending to work.
-- **Swift**: 14 files, balanced braces/parens, `@main` exactly once,
-  no TODO/FIXME placeholders.
-- **No-secrets scan**: 0 hits (private keys, Amp provider tokens,
-  GitHub tokens, AWS keys, certificates, password assignments).
-- **Workflow/script cross-checks**: workflow references all three
-  build scripts and both signing secrets; `build-ipa.sh` invokes
-  `-exportArchive` exactly once (signed path only) and builds the
-  unsigned IPA via a Payload zip.
-- **`add-app.sh` (functional test, throwaway copy)**: scaffolds
-  `apps/testapp/` + `build.json`, registers the app with
-  `project: null, scheme: null, status: scaffolded`, and a second
-  run for the same slug fails cleanly with exit 1. Temp copy removed.
-- **Registry resolution**: the workflow's resolve logic returns
-  `BooneApp.xcodeproj` / `BooneApp` for slug `boone`, and correctly
-  reports a missing app for an unknown slug.
+**A skipped check is never reported as a pass.** A validator that claims
+success for work it did not do is worse than no validator, so anything that
+cannot run (no YAML parser installed, no `gitleaks`, not a git checkout) is
+printed as `SKIP` and counted separately.
 
-## What was NOT validated here (cannot be, on Linux)
+## What it checks
 
-- **The Mac build itself.** `xcodebuild`, `xcode-select`, `security`,
-  `codesign` and Swift do not exist on this Linux VM (checked:
-  `which swift xcodebuild shellcheck yamllint` — none present).
-  No Mac build, simulator build, unit-test run, archive, or IPA
-  export has succeeded anywhere yet. The first GitHub Actions run is
-  the first real Mac build; its log is the evidence. **Nothing in
-  this repo claims otherwise.**
-- **Swift compilation.** The Swift code was checked for structure
-  (braces, `@main`, references) but never compiled. A type error
-  would only surface in the first `validate` job on the runner.
-- **shellcheck.** Not installed on this VM; scripts were checked with
-  `bash -n` only. Run `shellcheck scripts/*.sh` on a machine that
-  has it before treating the scripts as lint-clean.
-- **Signing.** No certificate or provisioning profile exists, and
-  none was created. The signed path is untested end-to-end until
-  the five secrets are configured and a signed run is attempted.
-- **Exact Xcode patch version on the runner.** Deliberately not
-  pinned: `select-xcode.sh` discovers the newest Xcode 26.x at
-  runtime. If GitHub removes all Xcode 26.x from the macos-26 image,
-  the job fails loudly with a listing — that is the designed
-  behaviour, not a silent fallback.
+| Area | Checks |
+| --- | --- |
+| Structure | Every expected file and directory exists |
+| Shell | `bash -n` on every script, strict mode (`set -euo pipefail`), executable bit |
+| JSON | Every `*.json` file parses |
+| Registry | Required keys, slug format, unique slugs and bundle IDs, valid `source_mode` / `export_method`, https source URLs for remote apps, a `source_ref` for remote apps, patch names, `build_settings` and `permitted_overrides` types, `default_app` registered, every `apps/<dir>` registered, every active app's project exists |
+| Workflow YAML | Both workflows parse (PyYAML, or Ruby's Psych as a fallback) |
+| Workflow structure | `validate` + `build-ipa` jobs, both on `macos-26`, `build-ipa` depends on `validate` and is gated off `pull_request`, `actions/upload-artifact@v4`, 30-day retention, `if-no-files-found: error`, top-level `permissions: contents: read`, no `secrets.` anywhere in the `validate` job, every script actually called, and no bad `${{ env.* }}` hand-off |
+| Plists | `plutil -lint` (or `plistlib`), and the signed template still contains only `__PLACEHOLDER__` values |
+| Xcode project | Balanced braces/parens, every `.swift` on disk compiled by a target, every file reference on disk, required build settings, a non-empty `TEST_HOST` for the test target |
+| Patches | Names match `NNN-name.patch`, numbering is contiguous from `001`, and the registry's `"patches"` array matches the directory exactly |
+| Secrets | Private-key blocks, GitHub tokens, AWS keys, Slack tokens, Google API keys, inline base64 signing material, and any tracked `.p12` / `.mobileprovision` / `.pem` / `.key` / `.cer` / `.env` |
+| Docs | Required documents exist and are not stubs |
 
-## First run to trust
+## Secret scanning
 
-After pushing, the first green run of **Actions → iOS Build** (push
-to `main`, or manual dispatch with `app: boone`) is the acceptance
-evidence: the log must show the selected Xcode version (26.x),
-`BUILD SUCCEEDED` for the simulator validation, `** ARCHIVE
-SUCCEEDED **` for the archive, and the `BooneApp-unsigned.ipa`
-artifact downloadable from the run.
+Two layers:
+
+1. **Built-in pattern scan** (always runs). The patterns are assembled from
+   fragments inside the script so the scanner's own source cannot trigger it.
+   On a hit it prints the *file name only* and never the matched value.
+2. **Gitleaks** (runs when installed, otherwise reported as `SKIP`). It is
+   free and open source; if it is on the machine the validator uses it with
+   `--redact`:
+
+   ```bash
+   gitleaks detect --no-banner --redact --source .
+   ```
+
+No scanner is proof of absence. The rules that actually keep secrets out of
+this repository are: signing material only ever arrives through GitHub
+Secrets, it is decoded into `$RUNNER_TEMP` and deleted on exit, `.gitignore`
+blocks the file types, and the validator fails if one is ever tracked.
+
+## Status of this repository
+
+Honest, per area. "Not tested" means exactly that — not "should be fine".
+
+| Area | Status | Evidence |
+| --- | --- | --- |
+| Repository structure, scripts, JSON, registry schema | **PASS** | `./scripts/validate.sh` output |
+| Workflow YAML + structure | **PASS** | same run (YAML parsed by PyYAML/Ruby) |
+| Plists, `project.pbxproj` | **PASS** | same run |
+| Patch naming/order | **PASS** | same run (no patches present yet) |
+| Secrets scan | **PASS** | same run |
+| Patch engine behaviour (apply, double-apply guard, failure detection) | **PASS** | exercised in a scratch copy — see the section below |
+| App scaffolding (`add-app.sh`) | **PASS** | exercised in a scratch copy |
+| macOS build, simulator build, unit tests, archive, IPA export | **see the Actions run** | this can only be verified on a macOS runner; the validator cannot and does not claim it |
+| Signed IPA | **NOT TESTED** | requires an Apple Developer certificate and profile, which are not configured |
+
+## What was exercised outside a real build
+
+In a throwaway copy of the repository:
+
+- `add-app.sh` created an app directory and exactly one registry entry, and a
+  second run with the same slug exited non-zero without touching anything.
+- A numbered patch was applied to a clean tree, the change appeared in the
+  working tree, and a second run skipped it instead of applying it twice.
+- A deliberately wrong patch was rejected with a non-zero exit and no further
+  patches were applied.
+- `apply-patches.sh --reverse` restored the clean tree.
+
+These prove the mechanics. They do **not** prove that a patched app compiles —
+only a macOS build can show that, and that run is the evidence.
+
+## Reading the Actions result
+
+A green `Validate` job means: Xcode 26 was selected (the version is printed),
+the repository validated, the simulator build succeeded and the unit tests
+passed. A green `Build IPA` job means an unsigned `.ipa` was produced,
+verified as a valid ZIP with `Payload/<App>.app`, and uploaded as an artifact.
+
+If a job is cancelled before any step runs, with the annotation *"The job was
+not acquired by Runner of type hosted"*, that is GitHub's macOS arm64 runner
+capacity — not a fault in this repository. Re-run the job.

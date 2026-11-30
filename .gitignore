@@ -55,6 +55,14 @@ ExportOptions.plist
 *.secret
 secrets/
 
+# Fetched upstream source. Recreated on demand by scripts/fetch-source.sh;
+# committing it would duplicate someone else's repository and hide the pin.
+apps/*/src/*
+!apps/*/src/.gitkeep
+
+# Patch bookkeeping: which numbered patches this working tree has applied.
+apps/*/patches/.applied
+
 # Editor / tooling
 .vscode/
 .idea/
