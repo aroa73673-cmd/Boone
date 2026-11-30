@@ -1,0 +1,267 @@
+# iOS Build — Boone reusable iOS build foundation.
+#
+# What it does (see README.md and RESEARCH.md for the reasoning):
+#   validate job   Build + unit tests on the iOS Simulator, unsigned.
+#                  Runs on every push and pull request. Needs no secrets,
+#                  so it is safe for forks.
+#   build-ipa job  Archive with xcodebuild, then export an IPA:
+#                    - unsigned IPA by default (Payload zip of the .app)
+#                    - signed IPA only when ALL signing secrets are set
+#                      (CERT_P12_BASE64, CERT_PASSWORD,
+#                       PROVISIONING_PROFILE_BASE64, TEAM_ID, BUNDLE_ID)
+#                  Runs on push to main and on manual dispatch.
+#                  Signing never runs on pull_request from forks, because
+#                  forks receive no secrets.
+#
+# Runner: macos-26 (pinned, not macos-latest — the alias moves).
+# Xcode:  newest installed Xcode 26.x, selected by scripts/select-xcode.sh.
+#         Xcode 26 / iOS 26 SDK is mandatory for App Store Connect since
+#         28 April 2026 (see RESEARCH.md). The exact version is printed
+#         in every build log.
+#
+# Costs: public repositories get free macOS minutes on GitHub Actions.
+#        Private repositories consume included minutes at 10x the Linux
+#        rate — keep this repo public, or budget accordingly.
+
+name: iOS Build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'App slug from apps/registry.json'
+        required: false
+        default: 'boone'
+        type: string
+      build_unsigned:
+        description: 'Export an unsigned IPA'
+        required: false
+        default: true
+        type: boolean
+      build_signed:
+        description: 'Export a signed IPA (needs all signing secrets)'
+        required: false
+        default: false
+        type: boolean
+      export_method:
+        description: 'Signed export method'
+        required: false
+        default: 'ad-hoc'
+        type: choice
+        options:
+          - ad-hoc
+          - development
+          - app-store-connect
+
+permissions:
+  contents: read
+
+env:
+  XCODE_MAJOR: '26'
+
+jobs:
+  # ------------------------------------------------------------------
+  validate:
+    name: Validate (simulator build + tests)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: ./scripts/select-xcode.sh "${XCODE_MAJOR}"
+
+      - name: Resolve app
+        id: app
+        run: |
+          APP_SLUG="${{ inputs.app || 'boone' }}"
+          python3 - "$APP_SLUG" <<'PYEOF'
+          import json, os, sys
+          slug = sys.argv[1]
+          with open("apps/registry.json", encoding="utf-8") as f:
+              registry = json.load(f)
+          app = next((a for a in registry["apps"] if a["slug"] == slug), None)
+          if app is None:
+              print(f"::error::App '{slug}' is not in apps/registry.json. See docs/ADD-NEW-APP.md.")
+              raise SystemExit(1)
+          if not app.get("project") or not app.get("scheme"):
+              print(f"::error::App '{slug}' has no Xcode project/scheme yet (status: {app.get('status')}). Finish docs/ADD-NEW-APP.md first.")
+              raise SystemExit(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"app_slug={slug}\n")
+              out.write(f"project={app['project']}\n")
+              out.write(f"scheme={app['scheme']}\n")
+          print(f"App: {app['name']} ({app['bundle_id']}) — project: {app['project']}, scheme: {app['scheme']}")
+          PYEOF
+
+      - name: Build for simulator
+        run: |
+          xcodebuild build \
+            -project "${{ steps.app.outputs.project }}" \
+            -scheme "${{ steps.app.outputs.scheme }}" \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Run unit tests
+        run: |
+          xcodebuild test \
+            -project "${{ steps.app.outputs.project }}" \
+            -scheme "${{ steps.app.outputs.scheme }}" \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO
+
+  # ------------------------------------------------------------------
+  build-ipa:
+    name: Build IPA
+    runs-on: macos-26
+    timeout-minutes: 90
+    needs: validate
+    # The archive job runs on push to main and on manual dispatch.
+    # Pull requests only validate (above) — they must not sign, and
+    # fork PRs receive no secrets at all.
+    if: github.event_name != 'pull_request'
+    env:
+      CONFIGURATION: Release
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: ./scripts/select-xcode.sh "${XCODE_MAJOR}"
+
+      - name: Resolve app
+        id: app
+        run: |
+          APP_SLUG="${{ inputs.app || 'boone' }}"
+          python3 - "$APP_SLUG" <<'PYEOF'
+          import json, os, sys
+          slug = sys.argv[1]
+          with open("apps/registry.json", encoding="utf-8") as f:
+              registry = json.load(f)
+          app = next((a for a in registry["apps"] if a["slug"] == slug), None)
+          if app is None:
+              print(f"::error::App '{slug}' is not in apps/registry.json. See docs/ADD-NEW-APP.md.")
+              raise SystemExit(1)
+          if not app.get("project") or not app.get("scheme"):
+              print(f"::error::App '{slug}' has no Xcode project/scheme yet (status: {app.get('status')}). Finish docs/ADD-NEW-APP.md first.")
+              raise SystemExit(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"app_slug={slug}\n")
+              out.write(f"project={app['project']}\n")
+              out.write(f"scheme={app['scheme']}\n")
+              out.write(f"bundle_id={app['bundle_id']}\n")
+          print(f"App: {app['name']} ({app['bundle_id']}) — project: {app['project']}, scheme: {app['scheme']}")
+          PYEOF
+
+      - name: Check signing secrets
+        id: signing
+        run: |
+          # GitHub resolves a missing secret to an empty string, so
+          # check for presence explicitly. A missing secret must SKIP
+          # the signed build with a clear message, never fail the job
+          # halfway through with a cryptic keychain error.
+          missing=""
+          for secret in CERT_P12_BASE64 CERT_PASSWORD PROVISIONING_PROFILE_BASE64 TEAM_ID BUNDLE_ID; do
+            if [ -z "${!secret:-}" ]; then
+              missing="${missing} ${secret}"
+            fi
+          done
+          if [ -z "${missing}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "All signing secrets are present."
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Signing secrets missing:${missing} — signed IPA will be skipped."
+          fi
+        env:
+          CERT_P12_BASE64: ${{ secrets.CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+          BUNDLE_ID: ${{ secrets.BUNDLE_ID }}
+
+      - name: Decide what to build
+        id: plan
+        run: |
+          # NOTE: do not use `${{ inputs.x || default }}` here — an
+          # explicit `false` input would be overridden by the default.
+          # Compute the decision in shell, where false stays false.
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            WANT_UNSIGNED="${{ inputs.build_unsigned }}"
+            WANT_SIGNED="${{ inputs.build_signed }}"
+            EXPORT_METHOD="${{ inputs.export_method }}"
+          else
+            WANT_UNSIGNED="true"
+            WANT_SIGNED="false"
+            EXPORT_METHOD="ad-hoc"
+          fi
+          if [ "${WANT_SIGNED}" = "true" ] && [ "${{ steps.signing.outputs.available }}" != "true" ]; then
+            echo "::error::build_signed was requested but signing secrets are missing. Either set all five secrets (see docs/SIGNING.md) or run with build_signed=false."
+            exit 1
+          fi
+          {
+            echo "unsigned=${WANT_UNSIGNED}"
+            echo "signed=${WANT_SIGNED}"
+            echo "export_method=${EXPORT_METHOD}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Plan: unsigned=${WANT_UNSIGNED}, signed=${WANT_SIGNED}, export_method=${EXPORT_METHOD}"
+
+      - name: Set up signing (signed build only)
+        if: steps.plan.outputs.signed == 'true'
+        run: ./scripts/setup-signing.sh
+        env:
+          CERT_P12_BASE64: ${{ secrets.CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+          PROFILE_NAME: ${{ secrets.PROFILE_NAME }}
+
+      - name: Archive + export unsigned IPA
+        if: steps.plan.outputs.unsigned == 'true'
+        run: ./scripts/build-ipa.sh --unsigned
+        env:
+          SCHEME: ${{ steps.app.outputs.scheme }}
+          PROJECT: ${{ steps.app.outputs.project }}
+
+      - name: Archive + export signed IPA
+        if: steps.plan.outputs.signed == 'true'
+        run: ./scripts/build-ipa.sh --signed --export-method "${{ steps.plan.outputs.export_method }}"
+        env:
+          SCHEME: ${{ steps.app.outputs.scheme }}
+          PROJECT: ${{ steps.app.outputs.project }}
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+          BUNDLE_ID: ${{ secrets.BUNDLE_ID }}
+          PROFILE_NAME: ${{ env.PROFILE_NAME }}
+
+      - name: Upload unsigned IPA
+        if: steps.plan.outputs.unsigned == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.app.outputs.scheme }}-unsigned.ipa
+          path: build/${{ steps.app.outputs.scheme }}-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload signed IPA
+        if: steps.plan.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.app.outputs.scheme }}-signed.ipa
+          path: build/export/*.ipa
+          if-no-files-found: error
+          retention-days: 30
