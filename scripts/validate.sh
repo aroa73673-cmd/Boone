@@ -62,6 +62,10 @@ for path in \
   tests/test_provenance.py \
   tests/test_apply_patches.py \
   tests/test_fetch_source.py \
+  scripts/lanes/godot.sh \
+  scripts/lanes/unity.sh \
+  scripts/lanes/flutter.sh \
+  tests/test_lanes.py \
   tests/test_rewrite_bundle_id.py \
   tests/test_preflight.py \
   docs/ARCHITECTURE.md \

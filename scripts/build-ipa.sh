@@ -16,9 +16,15 @@
 #
 # Usage:
 #   ./scripts/build-ipa.sh [--signed|--unsigned] [--app SLUG] [--scheme NAME]
-#                          [--project PATH] [--configuration Release|Debug]
+#                          [--project PATH] [--workspace PATH]
+#                          [--configuration Release|Debug]
 #                          [--export-method ad-hoc|development|app-store-connect]
 #                          [--build-number N] [--output-dir DIR]
+#                          [--skip-archive --app-path PATH]
+#
+#   --workspace PATH   build a .xcworkspace (CocoaPods / Flutter) instead of a project
+#   --skip-archive     package an .app that a lane already built (Flutter, Godot);
+#                      cannot be combined with --signed (nothing to re-export)
 #
 #   --app SLUG reads the app's project, scheme and build settings from
 #   apps/registry.json, so the registry stays the only source of truth.
@@ -44,6 +50,9 @@ CONFIGURATION="${CONFIGURATION:-Release}"
 EXPORT_METHOD="${EXPORT_METHOD:-ad-hoc}"
 BUILD_NUMBER="${BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-1}}"
 OUTPUT_DIR="${OUTPUT_DIR:-build}"
+WORKSPACE="${WORKSPACE:-}"
+SKIP_ARCHIVE=0
+APP_PATH_ARG=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -52,6 +61,9 @@ while [[ $# -gt 0 ]]; do
     --app) APP_SLUG="$2"; shift 2 ;;
     --scheme) SCHEME="$2"; shift 2 ;;
     --project) PROJECT="$2"; shift 2 ;;
+    --workspace) WORKSPACE="$2"; shift 2 ;;
+    --skip-archive) SKIP_ARCHIVE=1; shift ;;
+    --app-path) APP_PATH_ARG="$2"; shift 2 ;;
     --configuration) CONFIGURATION="$2"; shift 2 ;;
     --export-method) EXPORT_METHOD="$2"; shift 2 ;;
     --build-number) BUILD_NUMBER="$2"; shift 2 ;;
@@ -87,13 +99,22 @@ PY
   fi
 fi
 
-[[ -e "${PROJECT}" ]] || fail "Project not found: ${PROJECT}"
+if [[ -n "${WORKSPACE}" ]]; then
+  [[ -e "${WORKSPACE}" ]] || fail "Workspace not found: ${WORKSPACE}"
+  TARGET_ARGS=(-workspace "${WORKSPACE}")
+else
+  [[ -e "${PROJECT}" ]] || fail "Project not found: ${PROJECT}"
+  TARGET_ARGS=(-project "${PROJECT}")
+fi
+if [[ "${SKIP_ARCHIVE}" -eq 1 && "${MODE}" == "signed" ]]; then
+  fail "--skip-archive cannot be combined with --signed: a prebuilt .app has no archive to re-export."
+fi
 command -v xcodebuild >/dev/null || fail "xcodebuild not found. Run scripts/select-xcode.sh first."
 
 echo "=== Boone build ==="
 echo "Mode:          ${MODE}"
 echo "Scheme:        ${SCHEME}"
-echo "Project:       ${PROJECT}"
+echo "Target:        ${WORKSPACE:-${PROJECT}}"
 echo "Configuration: ${CONFIGURATION}"
 echo "Build number:  ${BUILD_NUMBER}"
 echo "Export method: ${EXPORT_METHOD}"
@@ -109,12 +130,19 @@ DERIVED_DATA_PATH="${OUTPUT_DIR}/DerivedData"
 # identity) so Xcode never tries to create or use a certificate here.
 # Signed archive: manual signing, identity/profile supplied by
 # setup-signing.sh via the environment.
-if [[ "${MODE}" == "signed" ]]; then
+# --skip-archive: a lane (Flutter, Godot) already produced the .app, so only
+# the Payload packaging below runs.
+if [[ "${SKIP_ARCHIVE}" -eq 1 ]]; then
+  APP_PATH="${APP_PATH_ARG}"
+  [[ -n "${APP_PATH}" && -d "${APP_PATH}" ]] \
+    || fail "--skip-archive needs --app-path pointing at the built .app (got '${APP_PATH}')."
+  echo "Skipping archive; packaging ${APP_PATH}"
+elif [[ "${MODE}" == "signed" ]]; then
   : "${TEAM_ID:?TEAM_ID is required for a signed build. Set it as a GitHub Secret.}"
   : "${BUNDLE_ID:?BUNDLE_ID is required for a signed build. Set it as a GitHub Secret.}"
   : "${PROFILE_NAME:?PROFILE_NAME is required for a signed build. It is set by scripts/setup-signing.sh.}"
   xcodebuild archive \
-    -project "${PROJECT}" \
+    "${TARGET_ARGS[@]}" \
     -scheme "${SCHEME}" \
     -configuration "${CONFIGURATION}" \
     -destination 'generic/platform=iOS' \
@@ -128,7 +156,7 @@ if [[ "${MODE}" == "signed" ]]; then
     CURRENT_PROJECT_VERSION="${BUILD_NUMBER}"
 else
   xcodebuild archive \
-    -project "${PROJECT}" \
+    "${TARGET_ARGS[@]}" \
     -scheme "${SCHEME}" \
     -configuration "${CONFIGURATION}" \
     -destination 'generic/platform=iOS' \
@@ -141,9 +169,11 @@ else
     CURRENT_PROJECT_VERSION="${BUILD_NUMBER}"
 fi
 
-[[ -d "${ARCHIVE_PATH}" ]] || fail "Archive was not created at ${ARCHIVE_PATH}."
-APP_PATH="$(find "${ARCHIVE_PATH}/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)"
-[[ -n "${APP_PATH}" ]] || fail "No .app found inside the archive."
+if [[ "${SKIP_ARCHIVE}" -eq 0 ]]; then
+  [[ -d "${ARCHIVE_PATH}" ]] || fail "Archive was not created at ${ARCHIVE_PATH}."
+  APP_PATH="$(find "${ARCHIVE_PATH}/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)"
+  [[ -n "${APP_PATH}" ]] || fail "No .app found inside the archive."
+fi
 
 # --- 2. Export --------------------------------------------------------------
 if [[ "${MODE}" == "signed" ]]; then
@@ -195,7 +225,10 @@ fi
 [[ -s "${IPA_PATH}" ]] || fail "IPA is missing or empty: ${IPA_PATH}"
 ls -lh "${IPA_PATH}"
 echo "IPA_PATH=${IPA_PATH}"
+IPA_SHA="$(if command -v shasum >/dev/null 2>&1; then shasum -a 256 "${IPA_PATH}" | awk '{print $1}'; else sha256sum "${IPA_PATH}" | awk '{print $1}'; fi)"
+echo "IPA_SHA256=${IPA_SHA}"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "ipa_path=${IPA_PATH}" >> "${GITHUB_OUTPUT}"
+  echo "ipa_sha256=${IPA_SHA}" >> "${GITHUB_OUTPUT}"
 fi
 echo "BUILD SUCCEEDED (${MODE})."
