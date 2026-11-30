@@ -28,9 +28,9 @@ DerivedData/
 .build/
 Packages/
 
-# CocoaPods
+# CocoaPods: the installed Pods/ directory is generated and ignored, but
+# Podfile.lock is reproducibility evidence and must be committed.
 Pods/
-Podfile.lock
 
 # fastlane (not used by default, ignored if ever added)
 fastlane/report.xml

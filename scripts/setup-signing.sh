@@ -43,9 +43,32 @@ CERT_PATH="${WORKDIR}/certificate.p12"
 PROFILE_PATH="${WORKDIR}/profile.mobileprovision"
 
 cleanup() {
+  # The temporary keychain must never outlive the job.
+  if [[ -n "${KEYCHAIN_PATH:-}" ]]; then
+    security delete-keychain "${KEYCHAIN_PATH}" 2>/dev/null || true
+  fi
   rm -f "${CERT_PATH}" "${PROFILE_PATH}" "${PROFILE_PLIST:-}" 2>/dev/null || true
 }
 trap cleanup EXIT
+
+# --- 1b. App-specific secret names (optional) ------------------------------
+# When a Secret Set is named, the prefixed names win and the repository-wide
+# ones are the fallback. GitHub cannot compute secret names, so in Actions the
+# env values always arrive under the repository-wide names; this exists for
+# environments that inject per-app names, and so the intent is explicit.
+if [[ -n "${SECRET_SET:-}" && "${SECRET_SET}" != "default" ]]; then
+  PREFIX="$(printf '%s' "${SECRET_SET}" | tr '[:lower:]' '[:upper:]')_"
+  for pair in "IOS_P12_BASE64:CERT_P12_BASE64" "IOS_P12_PASSWORD:CERT_PASSWORD" \
+              "IOS_MOBILEPROVISION_BASE64:PROVISIONING_PROFILE_BASE64" \
+              "IOS_TEAM_ID:TEAM_ID"; do
+    prefixed_name="${PREFIX}${pair%%:*}"
+    fallback_name="${pair##*:}"
+    if [[ -n "${!prefixed_name:-}" ]]; then
+      printf -v "${fallback_name}" '%s' "${!prefixed_name}"
+    fi
+  done
+  echo "Secret Set '${SECRET_SET}' resolved (prefix ${PREFIX}); missing prefixed names fell back to repository secrets."
+fi
 
 # --- 2. Decode, and verify the decoded files are not empty -----------------
 printf '%s' "${CERT_P12_BASE64}" | base64 --decode > "${CERT_PATH}"
@@ -73,14 +96,22 @@ KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
 security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
 security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
 security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+# A wrong password otherwise surfaces as a generic import failure, so prove it
+# explicitly first (openssl is present on every macOS runner).
+if command -v openssl >/dev/null 2>&1; then
+  openssl pkcs12 -in "${CERT_PATH}" -passin "pass:${CERT_PASSWORD}" -noout 2>/dev/null \
+    || fail "Could not open the .p12 with CERT_PASSWORD. The base64 decoded correctly, so the password secret does not match this certificate."
+fi
 security import "${CERT_PATH}" \
   -P "${CERT_PASSWORD}" \
   -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
 security list-keychain -d user -s "${KEYCHAIN_PATH}"
 
-# Verify the identity actually landed in the keychain.
-if ! security find-identity -v -p codesigning "${KEYCHAIN_PATH}" | grep -q " 1) "; then
+# Verify the identity actually landed in the keychain, and say how many.
+IDENTITY_COUNT="$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" 2>/dev/null | grep -cE '^ *[0-9]+\) ' || true)"
+echo "Codesigning identities in the temporary keychain: ${IDENTITY_COUNT}"
+if [[ "${IDENTITY_COUNT}" -eq 0 ]]; then
   fail "No codesigning identity found in the keychain after importing the .p12. The certificate may be expired, or the .p12 may not contain its private key."
 fi
 

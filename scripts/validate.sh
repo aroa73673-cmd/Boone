@@ -66,6 +66,8 @@ for path in \
   scripts/lanes/unity.sh \
   scripts/lanes/flutter.sh \
   tests/test_lanes.py \
+  scripts/check-signing-secrets.sh \
+  tests/test_signing.py \
   tests/test_rewrite_bundle_id.py \
   tests/test_preflight.py \
   docs/ARCHITECTURE.md \

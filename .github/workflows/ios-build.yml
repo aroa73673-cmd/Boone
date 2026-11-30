@@ -274,28 +274,16 @@ jobs:
 
       - name: Check signing secrets
         id: signing
-        run: |
-          # GitHub resolves an unset secret to an empty string, so presence is
-          # checked explicitly. Names only are printed — never values.
-          missing=""
-          for name in CERT_P12_BASE64 CERT_PASSWORD PROVISIONING_PROFILE_BASE64 TEAM_ID BUNDLE_ID; do
-            if [ -z "${!name:-}" ]; then
-              missing="${missing} ${name}"
-            fi
-          done
-          if [ -z "${missing}" ]; then
-            echo "available=true" >> "${GITHUB_OUTPUT}"
-            echo "All five signing secrets are present."
-          else
-            echo "available=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::Signing secrets missing:${missing} - a signed IPA can only be built once all five are set (docs/SIGNING.md)."
-          fi
+        # Names only are printed — never values. Missing material is a notice
+        # for an unsigned build and a failure for a requested signed build.
         env:
           CERT_P12_BASE64: ${{ secrets.CERT_P12_BASE64 }}
           CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
           PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
           TEAM_ID: ${{ secrets.TEAM_ID }}
           BUNDLE_ID: ${{ secrets.BUNDLE_ID }}
+          SECRET_SET: ${{ needs.preflight.outputs.secret_set }}
+        run: ./scripts/check-signing-secrets.sh --secret-set "${SECRET_SET}"
 
       - name: Decide what to build
         id: plan
@@ -342,6 +330,7 @@ jobs:
           CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
           PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
           PROFILE_NAME: ${{ secrets.PROFILE_NAME }}
+          SECRET_SET: ${{ needs.preflight.outputs.secret_set }}
 
       - name: Archive and export unsigned IPA
         if: steps.plan.outputs.unsigned == 'true'
