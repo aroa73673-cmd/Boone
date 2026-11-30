@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  ExportOptions template — SIGNED path.
+  DO NOT fill in the __PLACEHOLDER__ values and commit this file.
+  scripts/build-ipa.sh generates the real plist at build time from
+  environment variables / GitHub Secrets (TEAM_ID, BUNDLE_ID,
+  PROFILE_NAME, EXPORT_METHOD) and writes it to a temporary location
+  that is deleted when the job ends.
+
+  Keys (verify against `xcodebuild -help` on the build Mac — the list
+  changes between Xcode versions):
+    method               development | ad-hoc | app-store-connect
+    teamID               your Apple Developer Team ID
+    signingStyle         manual (this system never uses automatic signing in CI)
+    provisioningProfiles bundle ID -> profile NAME (not filename)
+    stripSwiftSymbols    true
+    compileBitcode       false (bitcode submission was removed in recent Xcode)
+-->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>__EXPORT_METHOD__</string>
+	<key>teamID</key>
+	<string>__TEAM_ID__</string>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>__BUNDLE_ID__</key>
+		<string>__PROFILE_NAME__</string>
+	</dict>
+	<key>stripSwiftSymbols</key>
+	<true/>
+	<key>compileBitcode</key>
+	<false/>
+</dict>
+</plist>
