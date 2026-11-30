@@ -1,0 +1,14 @@
+{
+  "apps": [
+    {
+      "bundle_id": "com.boone.app",
+      "name": "Boone",
+      "project": "BooneApp.xcodeproj",
+      "scheme": "BooneApp",
+      "slug": "boone",
+      "status": "active"
+    }
+  ],
+  "description": "Registry of every app the Boone build system can build. The workflow reads this file to resolve an app slug. Add apps with ./scripts/add-app.sh — do not edit the workflow to add an app.",
+  "version": 1
+}
