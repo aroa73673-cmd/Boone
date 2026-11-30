@@ -88,6 +88,20 @@ jobs:
       - name: Select Xcode 26
         run: ./scripts/select-xcode.sh "${XCODE_MAJOR}"
 
+      - name: Warm up the simulator
+        run: |
+          # Start booting the simulator as early as possible: a cold Intel
+          # simulator takes roughly six minutes, and doing it while the rest of
+          # the job runs is what keeps validation inside the runner's budget.
+          # Booting an already-booted device is a no-op.
+          UDID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; r=[k for k in sorted(d, reverse=True) if "iOS" in k]; print(next((x["udid"] for k in r for x in d[k] if x["name"].startswith("iPhone")), ""))')"
+          if [ -z "${UDID}" ]; then
+            echo "::error::No available iOS simulator iPhone found on this runner."
+            exit 1
+          fi
+          echo "Warming up simulator ${UDID}"
+          xcrun simctl boot "${UDID}" 2>/dev/null || true
+
       - name: Validate repository
         run: ./scripts/validate.sh
 
