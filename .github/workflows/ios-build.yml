@@ -147,6 +147,11 @@ jobs:
       - name: Apply patches
         run: ./scripts/apply-patches.sh --app "${{ needs.preflight.outputs.app }}"
 
+      - name: Rewrite and check the bundle identifier
+        # Fetched apps ship with the upstream identifier. This rewrites it in the
+        # project before any xcodebuild runs, and the archive is verified after.
+        run: ./scripts/rewrite-bundle-id.sh --app "${{ needs.preflight.outputs.app }}"
+
       - name: Build for simulator
         env:
           PROJECT_PATH: ${{ needs.preflight.outputs.project }}
@@ -253,6 +258,11 @@ jobs:
       - name: Apply patches
         run: ./scripts/apply-patches.sh --app "${{ needs.preflight.outputs.app }}"
 
+      - name: Rewrite and check the bundle identifier
+        # Fetched apps ship with the upstream identifier. This rewrites it in the
+        # project before any xcodebuild runs, and the archive is verified after.
+        run: ./scripts/rewrite-bundle-id.sh --app "${{ needs.preflight.outputs.app }}"
+
       - name: Check signing secrets
         id: signing
         run: |
@@ -340,6 +350,10 @@ jobs:
           ./scripts/build-ipa.sh --signed \
             --app "${{ needs.preflight.outputs.app }}" \
             --export-method "${{ steps.plan.outputs.export_method }}"
+
+      - name: Verify the archived bundle identifier
+        # The shipped product, not the project, is what a profile must match.
+        run: ./scripts/rewrite-bundle-id.sh --app "${{ needs.preflight.outputs.app }}" --verify "build/${{ needs.preflight.outputs.scheme }}.xcarchive"
 
       - name: Verify the unsigned IPA really exists
         if: steps.plan.outputs.unsigned == 'true'

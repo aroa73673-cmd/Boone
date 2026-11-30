@@ -56,6 +56,8 @@ for path in \
   scripts/run-tests.sh \
   tests/test_registry.py \
   scripts/preflight.sh \
+  scripts/rewrite-bundle-id.sh \
+  tests/test_rewrite_bundle_id.py \
   tests/test_preflight.py \
   docs/ARCHITECTURE.md \
   docs/ADD-NEW-APP.md \
@@ -198,6 +200,23 @@ need("steps.r.outputs.app_slug" in text, "the preflight job produces no app outp
 need("scripts/resolve-app.py" in text,
      "the workflow must resolve the app with scripts/resolve-app.py, not inline Python")
 need("scripts/preflight.sh" in text, "the workflow never runs scripts/preflight.sh")
+
+# V10: identity rewriting happens before the archive, verification after it.
+package = text.split("\n  build-ipa:")
+need(len(package) == 2, "could not locate the build-ipa job")
+if len(package) == 2:
+    body = package[1]
+    index_rewrite = body.find("rewrite-bundle-id.sh --app")
+    index_archive = body.find("build-ipa.sh --unsigned")
+    index_verify = body.find("--verify \"build/")
+    need(index_rewrite != -1, "the build job never rewrites the bundle identifier")
+    need(index_archive != -1, "the build job never calls build-ipa.sh --unsigned")
+    need(index_verify != -1, "the build job never verifies the archived identifier")
+    if min(index_rewrite, index_archive, index_verify) >= 0:
+        need(index_rewrite < index_archive,
+             "the bundle identifier must be rewritten before archiving")
+        need(index_verify > index_archive,
+             "the archived identifier must be verified after archiving")
 need("scripts/run-tests.sh" in text, "the workflow never runs the repository tests")
 need(re.search(r"\n  test:\n", text) is not None, "the unit-test job is missing")
 need("if: github.event_name != 'pull_request'" in text,
