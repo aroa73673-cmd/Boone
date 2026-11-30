@@ -199,7 +199,7 @@ jobs:
       - name: Decide what to build
         id: plan
         run: |
-          # NOTE: do not use `${{ inputs.x || default }}` here — an
+          # NOTE: do not use an inputs-or-default expression here — an
           # explicit `false` input would be overridden by the default.
           # Compute the decision in shell, where false stays false.
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
