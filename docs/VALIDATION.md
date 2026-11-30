@@ -22,7 +22,7 @@ printed as `SKIP` and counted separately.
 | JSON | Every `*.json` file parses |
 | Registry | Required keys, slug format, unique slugs and bundle IDs, valid `source_mode` / `export_method`, https source URLs for remote apps, a `source_ref` for remote apps, patch names, `build_settings` and `permitted_overrides` types, `default_app` registered, every `apps/<dir>` registered, every active app's project exists |
 | Workflow YAML | Both workflows parse (PyYAML, or Ruby's Psych as a fallback) |
-| Workflow structure | `validate` + `build-ipa` jobs, both on `macos-26`, `build-ipa` depends on `validate` and is gated off `pull_request`, `actions/upload-artifact@v4`, 30-day retention, `if-no-files-found: error`, top-level `permissions: contents: read`, no `secrets.` anywhere in the `validate` job, every script actually called, and no bad `${{ env.* }}` hand-off |
+| Workflow structure | `validate` + `package` jobs, both on the registry's runner, `package` depends on `validate` and is gated off `pull_request` and off the `test-only` lane, `workflow_call` trigger present, `lane`/`retention_days` inputs, `retention_days` default numeric 1–90, `actions/upload-artifact@v4`, `if-no-files-found: error`, top-level `permissions: contents: read`, no `secrets.` anywhere in the `validate` job, every script actually called, and no bad `${{ env.* }}` hand-off |
 | Plists | `plutil -lint` (or `plistlib`), and the signed template still contains only `__PLACEHOLDER__` values |
 | Xcode project | Balanced braces/parens, every `.swift` on disk compiled by a target, every file reference on disk, required build settings, a non-empty `TEST_HOST` for the test target |
 | Patches | Names match `NNN-name.patch`, numbering is contiguous from `001`, and the registry's `"patches"` array matches the directory exactly |
@@ -99,7 +99,7 @@ capacity — not a fault in this repository. Re-run the job.
 | Id | Check |
 | --- | --- |
 | V1-V7 | Registry v2/v3 shape, status, build type, runner allow-list, licence status/hash, re-identification, dependency command allow-list |
-| V8 | `preflight`, `validate`, `test`, `build-ipa`, `release` jobs exist with the right dependencies |
+| V8 | `preflight`, `validate`, `test`, `package`, `release` jobs exist with the right dependencies, and `workflow_call` is present |
 | V9 | `preflight` resolves with `scripts/resolve-app.py`; no inline Python resolver remains |
 | V10 | `rewrite-bundle-id.sh` before the archive, `--verify` after it |
 | V11 | `write-provenance.sh` runs in the build job and provenance is uploaded with `if-no-files-found: error` |

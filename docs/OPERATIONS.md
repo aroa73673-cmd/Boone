@@ -12,12 +12,12 @@
 
 ```
 preflight (ubuntu-latest)  →  validate  →  test
-                           ↘  build-ipa  →  release (dispatch + publish_release only)
+                           ↘  package    →  release (dispatch + publish_release only)
 ```
 
 `preflight` resolves the app once, validates the registry, runs the python test
 suite and publishes `runner`, `project`, `scheme`, `bundle_id`, `ipa_name` and
-friends as job outputs. `validate`, `test` and `build-ipa` run on
+friends as job outputs. `validate`, `test` and `package` run on
 `needs.preflight.outputs.runner`, so the runner label comes from the registry.
 
 ## When a job is cancelled with no steps run

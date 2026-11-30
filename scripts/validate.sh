@@ -183,8 +183,19 @@ need("name: iOS Build" in text, "workflow has no name")
 need("workflow_dispatch:" in text, "workflow_dispatch trigger is missing")
 need("push:" in text and "pull_request:" in text, "push and pull_request triggers are required")
 
-for field in ("app:", "build_unsigned:", "build_signed:", "export_method:"):
+for field in ("app:", "lane:", "build_unsigned:", "build_signed:",
+              "export_method:", "retention_days:"):
     need(field in text, f"dispatch input missing: {field}")
+
+# V8: the pipeline must be reusable from another workflow, with the same inputs.
+need("workflow_call:" in text, "workflow_call trigger is missing: the pipeline cannot be reused")
+call_block = text.split("workflow_call:")
+if len(call_block) < 2:
+    problems.append("workflow_call block could not be read")
+else:
+    for field in ("app:", "lane:", "build_unsigned:", "retention_days:"):
+        if field not in call_block[1].split("permissions:")[0]:
+            problems.append(f"workflow_call input missing: {field}")
 
 # preflight resolves the runner label from the registry, so the macOS jobs run
 # on whatever the app asks for (macos-26 by default). The MACOS_RUNNER override
@@ -212,7 +223,7 @@ need(not any("-large" in entry or "-xlarge" in entry for entry in runners),
      "large runners are charged even on public repositories")
 need("needs: [preflight, validate]" in text,
      "the macOS jobs must depend on preflight and validate")
-for job in ("preflight", "validate", "test", "build-ipa"):
+for job in ("preflight", "validate", "test", "package"):
     need(re.search(rf"\n  {job}:\n", text) is not None, f"job missing: {job}")
 need("steps.r.outputs.app_slug" in text, "the preflight job produces no app output")
 need("scripts/resolve-app.py" in text,
@@ -231,8 +242,8 @@ need(re.search(r"\n  release:\n(?:.*\n)*?\s+permissions:\n\s+contents: write", t
      "the release job must be the one job with contents: write")
 
 # V10: identity rewriting happens before the archive, verification after it.
-package = text.split("\n  build-ipa:")
-need(len(package) == 2, "could not locate the build-ipa job")
+package = text.split("\n  package:")
+need(len(package) == 2, "could not locate the package job")
 if len(package) == 2:
     body = package[1]
     index_rewrite = body.find("rewrite-bundle-id.sh --app")
@@ -249,18 +260,31 @@ if len(package) == 2:
 need("scripts/run-tests.sh" in text, "the workflow never runs the repository tests")
 need(re.search(r"\n  test:\n", text) is not None, "the unit-test job is missing")
 need("if: github.event_name != 'pull_request'" in text,
-     "build-ipa must be gated off pull_request")
+     "the package job must be gated off pull_request")
+need("inputs.lane != 'test-only'" in text,
+     "the package job must be gated off the test-only lane")
 need("actions/upload-artifact@v4" in text, "artifacts must be uploaded with actions/upload-artifact@v4")
-need("retention-days: 30" in text, "artifact retention must be 30 days")
+# V16: retention is an input whose default must be numeric and within 1-90.
+need("retention-days: ${{ inputs.retention_days || 30 }}" in text,
+     "artifacts must use the retention_days input with a default of 30")
+retention_parts = text.split("retention_days:")
+if len(retention_parts) < 2:
+    problems.append("retention_days input is missing")
+else:
+    default_match = re.search(r"default:\s*'?(\d+)'?", retention_parts[1][:200])
+    if not default_match:
+        problems.append("retention_days has no numeric default")
+    elif not 1 <= int(default_match.group(1)) <= 90:
+        problems.append(f"retention_days default {default_match.group(1)} is outside 1-90")
 need("if-no-files-found: error" in text,
      "artifact uploads must fail when the file is missing (if-no-files-found: error)")
 need(re.search(r"permissions:\s*\n\s*contents:\s*read", text) is not None,
      "top-level permissions must be 'contents: read'")
 
 # The validate job must never be able to see secrets.
-split = text.split("build-ipa:")
+split = text.split("\n  package:")
 if len(split) != 2:
-    problems.append("could not locate the build-ipa job")
+    problems.append("could not locate the package job")
 else:
     validate_block = split[0]
     if "secrets." in validate_block:

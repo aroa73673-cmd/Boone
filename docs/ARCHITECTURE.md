@@ -80,7 +80,7 @@ push / workflow_dispatch (app slug)
   → test job:      xcodebuild test on one concrete simulator ('generic'
                     cannot run tests). Separate job so a slow simulator boot
                     cannot consume the validation budget.
-  → build-ipa job: resolve app from registry
+  → package job: resolve app from registry
                     → fetch the pinned source + apply patches
                     → check signing secrets (presence only, no decoding)
                     → if signed requested: setup-signing.sh
@@ -163,7 +163,7 @@ cannot break the first app's build: each run builds exactly one app.
 app. It parses `apps/registry.json` through `scripts/registry_lib.py` (v2 and
 v3), validates the schema, runs the python test suite, refuses an unsupported
 build type, and publishes the runner label and identity outputs every macOS job
-consumes. `validate`, `test` and `build-ipa` depend on it and run on
+consumes. `validate`, `test` and `package` depend on it and run on
 `needs.preflight.outputs.runner`.
 
 The bundle identifier is rewritten in an allow-list of project files before any

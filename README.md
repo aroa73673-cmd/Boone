@@ -24,7 +24,7 @@ push to main, or Actions → Run workflow
        ├─ validate:  repository checks → simulator build
        │             (no secrets: safe for forks)
        ├─ test:      unit tests on one simulator (its own job, own time)
-       └─ build-ipa: fetch the pinned source → apply patches → archive
+       └─ package: fetch the pinned source → apply patches → archive
                      ├─ unsigned IPA   (default, no Apple account needed)
                      └─ signed IPA     (only if you asked and set 5 secrets)
   └─ artifact on the run: BooneApp-unsigned.ipa (30 days)
