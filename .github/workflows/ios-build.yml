@@ -134,6 +134,23 @@ jobs:
       - name: Apply patches
         run: ./scripts/apply-patches.sh --app "${{ steps.app.outputs.app_slug }}"
 
+      - name: Start the test simulator
+        id: sim
+        run: |
+          # `simctl boot` returns as soon as the boot is requested; the machine
+          # keeps booting while the next step compiles. Booting a cold Intel
+          # simulator takes several minutes, so doing it in parallel with the
+          # build (and waiting for it later) is what keeps this job short
+          # enough to finish inside the runner's budget.
+          UDID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; r=[k for k in sorted(d, reverse=True) if "iOS" in k]; print(next((x["udid"] for k in r for x in d[k] if x["name"].startswith("iPhone")), ""))')"
+          if [ -z "${UDID}" ]; then
+            echo "::error::No available iOS simulator iPhone found on this runner."
+            exit 1
+          fi
+          echo "Simulator: ${UDID}"
+          xcrun simctl boot "${UDID}" 2>/dev/null || true
+          echo "udid=${UDID}" >> "${GITHUB_OUTPUT}"
+
       - name: Build for simulator
         env:
           PROJECT_PATH: ${{ steps.app.outputs.project }}
@@ -151,21 +168,12 @@ jobs:
         env:
           PROJECT_PATH: ${{ steps.app.outputs.project }}
           SCHEME_NAME: ${{ steps.app.outputs.scheme }}
+          UDID: ${{ steps.sim.outputs.udid }}
         run: |
-          # `xcodebuild test` needs one concrete simulator; the
-          # 'generic/platform=iOS Simulator' destination used for building
-          # cannot run tests. Pick an available iPhone at run time instead of
-          # hard-coding a device name that the runner image may drop.
-          UDID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; r=[k for k in sorted(d, reverse=True) if "iOS" in k]; print(next((x["udid"] for k in r for x in d[k] if x["name"].startswith("iPhone")), ""))')"
-          if [ -z "${UDID}" ]; then
-            echo "::error::No available iOS simulator iPhone found on this runner."
-            exit 1
-          fi
-          echo "Using simulator ${UDID}"
-          # Boot it explicitly and wait: otherwise xcodebuild sits silently for
-          # several minutes on a cold runner, which looks like a hang and gives
-          # no progress in the log.
-          xcrun simctl boot "${UDID}" 2>/dev/null || true
+          # One concrete simulator is required: the 'generic/platform=iOS
+          # Simulator' destination used for building cannot run tests.
+          [ -n "${UDID}" ] || { echo "::error::No simulator was selected."; exit 1; }
+          echo "Waiting for simulator ${UDID} to finish booting…"
           xcrun simctl bootstatus "${UDID}" -b
           echo "Simulator booted."
           xcodebuild test \
