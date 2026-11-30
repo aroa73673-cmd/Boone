@@ -51,6 +51,10 @@ for path in \
   scripts/fetch-source.sh \
   scripts/apply-patches.sh \
   scripts/validate.sh \
+  scripts/registry_lib.py \
+  scripts/validate-registry.py \
+  scripts/run-tests.sh \
+  tests/test_registry.py \
   docs/ARCHITECTURE.md \
   docs/ADD-NEW-APP.md \
   docs/SIGNING.md \
@@ -100,101 +104,11 @@ fi
 
 # ---------------------------------------------------------------------------
 section "App registry schema"
-# ---------------------------------------------------------------------------
-if "${PY}" - <<'PY'
-import json, os, re, sys
 
-problems = []
-with open("apps/registry.json", encoding="utf-8") as f:
-    registry = json.load(f)
-
-apps = registry.get("apps")
-if not isinstance(apps, list) or not apps:
-    problems.append("apps must be a non-empty list")
-
-if not registry.get("default_app"):
-    problems.append("default_app is missing")
-elif not any(a.get("slug") == registry["default_app"] for a in apps):
-    problems.append(f"default_app '{registry['default_app']}' is not registered")
-
-required = ["slug", "name", "status", "source_mode", "project", "scheme",
-            "bundle_id", "export_method", "patches", "build_settings",
-            "permitted_overrides"]
-export_methods = {"ad-hoc", "development", "app-store-connect", "enterprise"}
-seen_slugs, seen_bundles = set(), {}
-
-for index, app in enumerate(apps):
-    where = app.get("slug") or f"apps[{index}]"
-    for key in required:
-        if key not in app:
-            problems.append(f"{where}: missing key '{key}'")
-    slug = app.get("slug")
-    if not isinstance(slug, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,40}", slug or ""):
-        problems.append(f"{where}: slug must be lowercase letters, digits and dashes")
-    if slug in seen_slugs:
-        problems.append(f"{where}: duplicate slug")
-    seen_slugs.add(slug)
-
-    if app.get("source_mode") not in {"local", "remote"}:
-        problems.append(f"{where}: source_mode must be 'local' or 'remote'")
-
-    if app.get("source_mode") == "remote":
-        url = app.get("source_url") or ""
-        if not url.startswith("https://"):
-            problems.append(f"{where}: remote app needs an https source_url")
-        if not app.get("source_ref"):
-            problems.append(f"{where}: remote app needs a source_ref (tag or 40-char commit)")
-        elif not re.fullmatch(r"[0-9a-f]{40}|[A-Za-z0-9._/-]+", str(app["source_ref"])):
-            problems.append(f"{where}: source_ref '{app['source_ref']}' is not a valid ref")
-
-    if app.get("export_method") and app["export_method"] not in export_methods:
-        problems.append(f"{where}: export_method '{app['export_method']}' is not one of {sorted(export_methods)}")
-
-    if not isinstance(app.get("patches"), list):
-        problems.append(f"{where}: patches must be a list")
-    else:
-        for name in app["patches"]:
-            if not re.fullmatch(r"[0-9]{3}-[a-z0-9][a-z0-9._-]*\.patch", str(name)):
-                problems.append(f"{where}: patch name '{name}' does not look like 001-name.patch")
-
-    if not isinstance(app.get("build_settings"), dict):
-        problems.append(f"{where}: build_settings must be an object")
-    if not isinstance(app.get("permitted_overrides"), list):
-        problems.append(f"{where}: permitted_overrides must be a list")
-
-    bundle = app.get("bundle_id")
-    if bundle:
-        if bundle in seen_bundles:
-            problems.append(f"{where}: duplicate bundle_id {bundle} (also used by {seen_bundles[bundle]})")
-        seen_bundles[bundle] = where
-        if not re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", str(bundle)):
-            problems.append(f"{where}: bundle_id '{bundle}' is not a reverse-DNS identifier")
-
-    if app.get("status") == "active":
-        for key in ("project", "scheme", "bundle_id"):
-            if not app.get(key):
-                problems.append(f"{where}: active app needs '{key}'")
-        project = app.get("project")
-        if project and not os.path.exists(project):
-            problems.append(f"{where}: project '{project}' does not exist on disk")
-
-# Every apps/<dir> should be a registered app (Source.md/registry drift guard).
-for entry in sorted(os.listdir("apps")):
-    if not os.path.isdir(os.path.join("apps", entry)):
-        continue
-    if entry not in seen_slugs:
-        problems.append(f"apps/{entry}/ exists but '{entry}' is not in registry.json")
-
-if problems:
-    for problem in problems:
-        print(f"      -> {problem}")
-    sys.exit(1)
-print(f"      {len(apps)} app(s) validated: {', '.join(sorted(seen_slugs))}")
-PY
-then
-  ok "apps/registry.json matches the expected schema"
+if "${PY}" scripts/validate-registry.py; then
+  ok "apps/registry.json matches the expected schema (v2 or v3)"
 else
-  bad "apps/registry.json schema check"
+  bad "apps/registry.json schema check" "run: python3 scripts/validate-registry.py"
 fi
 
 # ---------------------------------------------------------------------------

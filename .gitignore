@@ -63,6 +63,10 @@ apps/*/src/*
 # Patch bookkeeping: which numbered patches this working tree has applied.
 apps/*/patches/.applied
 
+# Python bytecode (tests, scripts)
+__pycache__/
+*.pyc
+
 # Editor / tooling
 .vscode/
 .idea/

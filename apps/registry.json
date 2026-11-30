@@ -1,29 +1,63 @@
 {
-  "version": 2,
+  "version": 3,
   "description": "Single source of truth for every app this system can build. The workflow reads this file at run time, so adding an app never means editing YAML. Add apps with ./scripts/add-app.sh.",
   "default_app": "boone",
+  "allowed_runners": ["macos-26", "macos-26-intel", "macos-15", "macos-15-intel"],
   "apps": [
     {
       "slug": "boone",
       "name": "Boone",
       "status": "active",
-      "source_mode": "local",
-      "source_url": "",
-      "source_ref": "",
-      "source_licence": "own-work (in-repository)",
-      "project": "BooneApp.xcodeproj",
-      "scheme": "BooneApp",
-      "bundle_id": "com.boone.app",
-      "export_method": "ad-hoc",
+      "build_type": "xcode",
+      "source": {
+        "mode": "local",
+        "url": "",
+        "ref": "",
+        "ref_type": "in-repo",
+        "licence": "own-work (in-repository)",
+        "licence_status": "verified",
+        "licence_sha256": "",
+        "submodules": false,
+        "lfs": false
+      },
+      "toolchain": {
+        "xcode_major": "26",
+        "runner": "macos-26",
+        "engine_version": "",
+        "project": "BooneApp.xcodeproj",
+        "workspace": "",
+        "scheme": "BooneApp",
+        "configuration": "Release",
+        "min_ios": "17.0",
+        "dependency_install": "",
+        "export_preset": "",
+        "unity_target": ""
+      },
+      "identity": {
+        "bundle_id_original": "com.boone.app",
+        "bundle_id": "com.boone.app",
+        "entitlements": "",
+        "url_schemes": []
+      },
       "patches": [],
+      "assets": {
+        "overrides_dir": "",
+        "required": []
+      },
+      "signing": {
+        "mode": "unsigned",
+        "export_method": "ad-hoc",
+        "secret_set": "default"
+      },
+      "secrets": [],
+      "output": {
+        "ipa_name": "BooneApp-unsigned.ipa"
+      },
       "build_settings": {
         "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
         "SWIFT_VERSION": "6.0"
       },
-      "permitted_overrides": [
-        "CURRENT_PROJECT_VERSION",
-        "MARKETING_VERSION"
-      ]
+      "permitted_overrides": ["CURRENT_PROJECT_VERSION", "MARKETING_VERSION"]
     }
   ]
 }

@@ -1,29 +1,123 @@
 #!/usr/bin/env python3
-"""Resolve an app slug from apps/registry.json into GitHub Actions outputs."""
+"""Resolve an app from apps/registry.json into GitHub Actions outputs.
+
+Usage:
+    python3 scripts/resolve-app.py <slug> [--registry PATH] [--list] [--matrix]
+
+Every job needs the same facts about exactly one app; this is the only place
+that turns a registry entry into them. It fails with an actionable message for
+an unknown slug, an app that is not active, or a build type this system cannot
+build (Unreal), instead of failing later inside xcodebuild.
+
+Writes key=value lines to $GITHUB_OUTPUT when it is set (GitHub Actions), and
+always prints a human-readable summary.
+"""
+import argparse
 import json
 import os
 import sys
 
-slug = sys.argv[1] if len(sys.argv) > 1 else "boone"
-with open("apps/registry.json", encoding="utf-8") as handle:
-    registry = json.load(handle)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-app = next((item for item in registry["apps"] if item["slug"] == slug), None)
-if app is None:
-    print("::error::App '" + slug + "' is not in apps/registry.json.")
-    raise SystemExit(1)
-if not app.get("project") or not app.get("scheme"):
-    print("::error::App '" + slug + "' has no project/scheme yet.")
-    raise SystemExit(1)
+import registry_lib
 
-values = [
-    ("app_slug", slug),
-    ("project", app["project"]),
-    ("scheme", app["scheme"]),
-    ("bundle_id", app.get("bundle_id", "")),
-    ("source_mode", app.get("source_mode", "local")),
-]
-with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-    for key, value in values:
-        out.write(key + "=" + str(value) + "\n")
-print("App: " + str(app["name"]) + " - project " + app["project"] + ", scheme " + app["scheme"])
+
+def emit(pairs, output_path=None):
+    """Write outputs both to the log and (when available) to GITHUB_OUTPUT."""
+    output_path = output_path or os.environ.get("GITHUB_OUTPUT")
+    lines = ["%s=%s" % (key, value) for key, value in pairs]
+    for line in lines:
+        print(line)
+    if output_path:
+        with open(output_path, "a", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("slug", nargs="?", help="app slug from apps/registry.json")
+    parser.add_argument("--registry", default="apps/registry.json")
+    parser.add_argument("--list", action="store_true", help="print registered slugs")
+    parser.add_argument("--matrix", action="store_true", help="print a GitHub matrix JSON")
+    parser.add_argument("--output-file", default=None, help="defaults to $GITHUB_OUTPUT")
+    args = parser.parse_args(argv)
+
+    try:
+        registry = registry_lib.load(args.registry)
+    except FileNotFoundError:
+        print("::error::%s not found. Run this from the repository root." % args.registry)
+        return 1
+    except json.JSONDecodeError as error:
+        print("::error::%s is not valid JSON: %s" % (args.registry, error))
+        return 1
+
+    if args.list:
+        for slug in registry_lib.slugs(registry):
+            print(slug)
+        return 0
+
+    if args.matrix:
+        active = [
+            {"slug": app.get("slug")}
+            for app in registry_lib.apps(registry)
+            if app.get("status") == "active"
+        ]
+        print(json.dumps({"include": active}))
+        return 0
+
+    if not args.slug:
+        print(
+            "::error::No app given. Registered apps: %s"
+            % (", ".join(registry_lib.slugs(registry)) or "(none)")
+        )
+        return 2
+
+    try:
+        view = registry_lib.resolve(registry, args.slug)
+    except registry_lib.RegistryError as error:
+        print("::error::%s" % error)
+        return 1
+
+    pairs = [
+        ("app_slug", view["slug"]),
+        ("name", view["name"]),
+        ("build_type", view["build_type"]),
+        ("source_mode", view["source_mode"]),
+        ("source_url", view["source_url"]),
+        ("source_ref", view["source_ref"]),
+        ("source_licence", view["licence"]),
+        ("licence_status", view["licence_status"]),
+        ("runner", view["runner"]),
+        ("xcode_major", view["xcode_major"]),
+        ("project", view["project"]),
+        ("workspace", view["workspace"]),
+        ("scheme", view["scheme"]),
+        ("configuration", view["configuration"]),
+        ("bundle_id", view["bundle_id"]),
+        ("bundle_id_original", view["bundle_id_original"]),
+        ("ipa_name", view["ipa_name"]),
+        ("engine_version", view["engine_version"]),
+        ("export_preset", view["export_preset"]),
+        ("dependency_install", view["dependency_install"]),
+        ("signing_mode", view["signing_mode"]),
+        ("export_method", view["export_method"]),
+        ("secret_set", view["secret_set"]),
+    ]
+    emit(pairs, args.output_file)
+
+    print(
+        "App: %s (%s) - build_type %s, scheme %s, runner %s, source %s"
+        % (
+            view["name"],
+            view["bundle_id"],
+            view["build_type"],
+            view["scheme"],
+            view["runner"],
+            view["source_mode"],
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
