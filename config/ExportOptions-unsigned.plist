@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  ExportOptions template — UNSIGNED path.
+  NOTE: the unsigned path in scripts/build-ipa.sh does NOT use
+  -exportArchive at all (that command is designed to re-sign). It zips
+  the .app from the unsigned archive into a Payload/ folder instead.
+  This file is kept as documentation of the intended export settings,
+  and as a fallback if a future Xcode version requires an export plist
+  even for unsigned exports. It contains no secrets — only placeholders.
+-->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>development</string>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<key>stripSwiftSymbols</key>
+	<true/>
+	<key>compileBitcode</key>
+	<false/>
+</dict>
+</plist>
