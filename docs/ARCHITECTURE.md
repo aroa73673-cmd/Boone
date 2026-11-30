@@ -156,3 +156,34 @@ cannot break the first app's build: each run builds exactly one app.
   starts ("not acquired by Runner of type hosted"), nothing ran. Re-run it, or
   switch `MACOS_RUNNER` to `macos-26-intel`. Never treat a cancelled job as a
   passing one, and never point `MACOS_RUNNER` at a charged `-large` label.
+
+## Preflight, provenance and lanes (added by this implementation)
+
+`preflight` runs on `ubuntu-latest` and is the only place that resolves the
+app. It parses `apps/registry.json` through `scripts/registry_lib.py` (v2 and
+v3), validates the schema, runs the python test suite, refuses an unsupported
+build type, and publishes the runner label and identity outputs every macOS job
+consumes. `validate`, `test` and `build-ipa` depend on it and run on
+`needs.preflight.outputs.runner`.
+
+The bundle identifier is rewritten in an allow-list of project files before any
+`xcodebuild`, and the archived product is verified afterwards: the shipped
+bundle, not the project file, is what a provisioning profile must match.
+
+Provenance is mandatory in the build job: `write-provenance.sh` refuses without
+an IPA, a commit or a measured Xcode, and the manifest is uploaded with
+`if-no-files-found: error`. Engine work lives in `scripts/lanes/` so the xcode
+path stays unchanged.
+
+## Decisions log
+
+| Id | Decision | Where |
+| --- | --- | --- |
+| D1 | Artifact retention stays 30 days | `ios-build.yml` upload steps |
+| D2 | Releases only on request (`publish_release: false` default) | `release` job |
+| D3 | Unreal blocker accepted, not bypassed | registry, `resolve-app.py`, `preflight.sh`, `docs/ENGINES.md` |
+| D4 | Unity stays blocked/experimental until a measured build exists | `lanes/unity.sh`, registry `unity_licence_confirmed` |
+| D5 | Copyleft licences refused (fail-closed) | `fetch-source.sh` |
+| D6 | No project licence added | repository root |
+| D7 | Signing secrets stay repository-wide; prefixes are a fallback | `check-signing-secrets.sh`, `docs/OPERATIONS.md` |
+| D8 | Actions stay on v4 majors until a dedicated tested bump | both workflows, `validate.sh` |

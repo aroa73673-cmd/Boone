@@ -217,3 +217,18 @@ this repo never claims otherwise.
 10. https://9to5mac.com/2026/02/03/apple-to-update-minimum-sdk-requirements-for-all-app-store-submissions/
 11. https://expo.dev/blog/app-store-connect-minimum-sdk-26
 12. https://www.macobserver.com/news/app-store-ios-13-minimum-target/
+
+## Sources added for the engine and operations work
+
+| Claim | Source |
+| --- | --- |
+| Workflow syntax, `needs` and job outputs | https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions |
+| Artifact download/upload and retention | https://docs.github.com/en/actions/using-workflows/storing-workflow-data-as-artifacts |
+| Actions minutes and concurrency limits | https://docs.github.com/en/billing/managing-billing-for-your-products/managing-billing-for-github-actions/about-billing-for-github-actions |
+| Godot download and export templates | https://godotengine.org/download/macos/ |
+| Flutter iOS builds without code signing | https://docs.flutter.dev/deployment/ios |
+| Unity licensing in CI (GameCI) | https://game.ci/docs/github/activation |
+| Unreal source access requires Epic account linkage | https://www.unrealengine.com/en-US/ue-on-github |
+
+Rows marked "unverified" elsewhere in this file remain unverified by a run; a
+URL is not evidence that a build works.

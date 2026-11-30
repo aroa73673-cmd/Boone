@@ -313,3 +313,28 @@ added. If you publish this repository for others to reuse, add a licence (MIT
 or Apache-2.0 fit this code) — and note that the licence of an *app you build*
 is whatever its upstream licence says, which `fetch-source.sh` records in
 `apps/<slug>/SOURCE.md`.
+
+## Quick start (current)
+
+```bash
+./scripts/preflight.sh                 # is this machine ready?
+python3 scripts/resolve-app.py boone    # what would be built, and on which runner
+./scripts/run-tests.sh                  # 80 stdlib tests
+./scripts/validate.sh                   # repository validation
+```
+
+Builds run in GitHub Actions. Push to `main` builds the registry's
+`default_app`; dispatch the workflow to choose an app, signed or unsigned, and
+whether to publish a release. Every build that produces an IPA also produces a
+provenance manifest — see `docs/OPERATIONS.md` for verification commands.
+
+## What is not supported
+
+- **Unreal Engine** — dropped. Its source needs an Epic-linked account and does
+  not fit a standard runner (`docs/ENGINES.md`).
+- **Unity** — experimental. The lane refuses rather than pretending.
+- **Closed-source apps / private repos** — out of scope by design: fetching is
+  credential-free https only, so a private repo fails fast.
+- **Copyleft licences** — refused (fail-closed).
+- **Signing** requires your own certificate and profile; this repository never
+  contains one.

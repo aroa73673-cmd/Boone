@@ -90,3 +90,32 @@ verified as a valid ZIP with `Payload/<App>.app`, and uploaded as an artifact.
 If a job is cancelled before any step runs, with the annotation *"The job was
 not acquired by Runner of type hosted"*, that is GitHub's macOS arm64 runner
 capacity — not a fault in this repository. Re-run the job.
+
+## Static checks added by this implementation
+
+`scripts/validate.sh` now delegates the registry schema to
+`scripts/validate-registry.py` and checks, on top of the existing V-checks:
+
+| Id | Check |
+| --- | --- |
+| V1-V7 | Registry v2/v3 shape, status, build type, runner allow-list, licence status/hash, re-identification, dependency command allow-list |
+| V8 | `preflight`, `validate`, `test`, `build-ipa`, `release` jobs exist with the right dependencies |
+| V9 | `preflight` resolves with `scripts/resolve-app.py`; no inline Python resolver remains |
+| V10 | `rewrite-bundle-id.sh` before the archive, `--verify` after it |
+| V11 | `write-provenance.sh` runs in the build job and provenance is uploaded with `if-no-files-found: error` |
+| V18 | New files exist (rewriter, provenance, signing check, lanes, docs) |
+
+Static validation proves the repository is coherent. It cannot prove an app
+compiles; that is a run's job.
+
+## Status matrix
+
+| Capability | Evidence |
+| --- | --- |
+| Unsigned IPA for `boone` | run 46511819935 (#14), commit 1db1d59, artifact 88715 bytes |
+| Registry v3 + resolution | 80 stdlib tests, `validate.sh` PASS |
+| Bundle-id rewrite + archive verify | 9 tests; real-repo `--check` clean |
+| Provenance | 8 tests; shell refuses without an IPA |
+| Engine lanes | 7 tests (gating, gates); no engine IPA produced yet |
+| Unity | experimental; lane refuses |
+| Unreal | dropped; every path refuses |

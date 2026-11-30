@@ -71,6 +71,8 @@ for path in \
   tests/test_rewrite_bundle_id.py \
   tests/test_preflight.py \
   docs/ARCHITECTURE.md \
+  docs/ENGINES.md \
+  docs/OPERATIONS.md \
   docs/ADD-NEW-APP.md \
   docs/SIGNING.md \
   docs/VALIDATION.md \
