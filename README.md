@@ -21,13 +21,18 @@ It is a *system*, not a single app:
 ```
 push to main, or Actions → Run workflow
   └─ GitHub starts a macOS 26 runner (Apple Silicon, Xcode 26.x)
-       ├─ validate:  repository checks → simulator build → unit tests
+       ├─ validate:  repository checks → simulator build
        │             (no secrets: safe for forks)
+       ├─ test:      unit tests on one simulator (its own job, own time)
        └─ build-ipa: fetch the pinned source → apply patches → archive
                      ├─ unsigned IPA   (default, no Apple account needed)
                      └─ signed IPA     (only if you asked and set 5 secrets)
   └─ artifact on the run: BooneApp-unsigned.ipa (30 days)
 ```
+
+Booting a simulator is the slowest part of an Apple build, so the tests run
+in their own job: a slow simulator cannot eat the time the archive job needs
+to produce the IPA, and each job's log says exactly what failed.
 
 ## What you need
 

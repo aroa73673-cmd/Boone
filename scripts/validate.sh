@@ -269,6 +269,7 @@ for entry in runners:
         continue
     problems.append(f"unexpected runner label '{entry}': jobs must target macos-26")
 need("needs: validate" in text, "build-ipa must depend on the validate job")
+need(re.search(r"\n  test:\n", text) is not None, "the unit-test job is missing")
 need("if: github.event_name != 'pull_request'" in text,
      "build-ipa must be gated off pull_request")
 need("actions/upload-artifact@v4" in text, "artifacts must be uploaded with actions/upload-artifact@v4")

@@ -76,9 +76,10 @@ push / workflow_dispatch (app slug)
                     → validate.sh (structure, schema, YAML, secrets)
                     → if the app's source is remote: fetch-source.sh
                     → apply-patches.sh
-                    → xcodebuild build (Simulator, unsigned)
-                    → xcodebuild test  (one concrete simulator; 'generic'
-                      cannot run tests)
+                    → xcodebuild build (Simulator, unsigned, no device boot)
+  → test job:      xcodebuild test on one concrete simulator ('generic'
+                    cannot run tests). Separate job so a slow simulator boot
+                    cannot consume the validation budget.
   → build-ipa job: resolve app from registry
                     → fetch the pinned source + apply patches
                     → check signing secrets (presence only, no decoding)
