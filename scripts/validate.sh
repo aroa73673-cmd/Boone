@@ -55,6 +55,8 @@ for path in \
   scripts/validate-registry.py \
   scripts/run-tests.sh \
   tests/test_registry.py \
+  scripts/preflight.sh \
+  tests/test_preflight.py \
   docs/ARCHITECTURE.md \
   docs/ADD-NEW-APP.md \
   docs/SIGNING.md \
@@ -169,20 +171,34 @@ need("push:" in text and "pull_request:" in text, "push and pull_request trigger
 for field in ("app:", "build_unsigned:", "build_signed:", "export_method:"):
     need(field in text, f"dispatch input missing: {field}")
 
-# Both jobs must target the macOS 26 image. The label may be overridden by the
-# MACOS_RUNNER repository variable (GitHub's arm64 capacity sometimes cannot
-# allocate a machine), but the default — and therefore the unconfigured state —
-# must be macos-26.
-runners = re.findall(r"runs-on: (.+)", text)
+# preflight resolves the runner label from the registry, so the macOS jobs run
+# on whatever the app asks for (macos-26 by default). The MACOS_RUNNER override
+# is still accepted for the case where GitHub cannot allocate the arm64 image.
+runners = [entry.strip() for entry in re.findall(r"runs-on: (.+)", text)]
 need(len(runners) >= 2, "expected one runs-on per job")
 for entry in runners:
-    entry = entry.strip()
-    if entry == "macos-26":
+    if entry in ("macos-26", "${{ needs.preflight.outputs.runner }}"):
         continue
     if entry == "${{ vars.MACOS_RUNNER || 'macos-26' }}":
         continue
-    problems.append(f"unexpected runner label '{entry}': jobs must target macos-26")
-need("needs: validate" in text, "build-ipa must depend on the validate job")
+    if entry == "ubuntu-latest":
+        continue
+    problems.append(f"unexpected runner label '{entry}': use the preflight runner output or macos-26")
+need(runners.count("ubuntu-latest") == 1,
+     "preflight must be the only Linux job (ubuntu-latest)")
+need(sum(1 for entry in runners if "needs.preflight.outputs.runner" in entry) >= 2,
+     "the macOS jobs must run on the runner preflight resolved")
+need(not any("-large" in entry or "-xlarge" in entry for entry in runners),
+     "large runners are charged even on public repositories")
+need("needs: [preflight, validate]" in text,
+     "the macOS jobs must depend on preflight and validate")
+for job in ("preflight", "validate", "test", "build-ipa"):
+    need(re.search(rf"\n  {job}:\n", text) is not None, f"job missing: {job}")
+need("steps.r.outputs.app_slug" in text, "the preflight job produces no app output")
+need("scripts/resolve-app.py" in text,
+     "the workflow must resolve the app with scripts/resolve-app.py, not inline Python")
+need("scripts/preflight.sh" in text, "the workflow never runs scripts/preflight.sh")
+need("scripts/run-tests.sh" in text, "the workflow never runs the repository tests")
 need(re.search(r"\n  test:\n", text) is not None, "the unit-test job is missing")
 need("if: github.event_name != 'pull_request'" in text,
      "build-ipa must be gated off pull_request")

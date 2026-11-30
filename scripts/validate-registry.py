@@ -16,6 +16,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import registry_lib
 
 
+def apps_dir_for(path):
+    """The apps/ directory to scan for drift, or None for a registry elsewhere.
+
+    A registry at apps/registry.json is paired with apps/, so a stray apps/<dir>
+    with no entry is an error. A temporary registry used by tests or preflight
+    has no such pairing and is validated on its own.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    return directory if os.path.basename(directory) == "apps" else None
+
+
 def main(argv):
     path = argv[0] if argv else "apps/registry.json"
     try:
@@ -27,7 +38,7 @@ def main(argv):
         print("      -> %s is not valid JSON: %s" % (path, error))
         return 1
 
-    problems = registry_lib.validate(registry)
+    problems = registry_lib.validate(registry, apps_dir=apps_dir_for(path))
     if problems:
         for problem in problems:
             print("      -> %s" % problem)

@@ -137,10 +137,18 @@ class ResolveCliTests(unittest.TestCase):
         self.assertIn("not in apps/registry.json", result.stdout)
         self.assertIn("boone", result.stdout)
 
-    def test_missing_slug_is_a_usage_error(self):
+    def test_empty_slug_uses_the_registry_default_app(self):
+        # push / pull_request pass no app; the registry's default_app decides.
         result = run_cli()
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("Registered apps", result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("app_slug=boone", result.stdout)
+
+    def test_no_slug_and_no_default_app_is_a_usage_error(self):
+        payload = {"version": 3, "apps": [v3_app()]}
+        with TempRegistry(payload) as path:
+            result = run_cli("", "--registry", path)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("no default_app", result.stdout)
 
     def test_outputs_are_written_to_github_output(self):
         handle, path = tempfile.mkstemp()

@@ -70,9 +70,55 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # Resolves the app once, on a cheap Linux runner, before any macOS minute is
+  # spent. Its outputs drive every other job: the runner label, the project,
+  # the scheme, the bundle ids and the artifact name all come from the registry
+  # rather than from YAML, so registering an app never means editing the graph.
+  preflight:
+    name: Resolve app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      app:           ${{ steps.r.outputs.app_slug }}
+      runner:        ${{ steps.r.outputs.runner }}
+      build_type:    ${{ steps.r.outputs.build_type }}
+      project:       ${{ steps.r.outputs.project }}
+      workspace:     ${{ steps.r.outputs.workspace }}
+      scheme:        ${{ steps.r.outputs.scheme }}
+      configuration: ${{ steps.r.outputs.configuration }}
+      bundle_id:     ${{ steps.r.outputs.bundle_id }}
+      ipa_name:      ${{ steps.r.outputs.ipa_name }}
+      engine:        ${{ steps.r.outputs.engine_version }}
+      secret_set:    ${{ steps.r.outputs.secret_set }}
+      source_mode:   ${{ steps.r.outputs.source_mode }}
+      xcode_major:   ${{ steps.r.outputs.xcode_major }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Make scripts executable
+        run: chmod +x scripts/*.sh
+
+      - name: Resolve the registered app
+        id: r
+        env:
+          APP_INPUT: ${{ inputs.app }}
+        run: |
+          # An empty input means "the registry's default_app". An unknown slug,
+          # a non-active app, or a build type this system cannot build exits 1
+          # with ::error:: and the list of registered apps.
+          python3 scripts/resolve-app.py "${APP_INPUT:-}"
+
+      - name: Preflight
+        run: ./scripts/preflight.sh --app "${{ steps.r.outputs.app_slug }}" --skip-tests
+
+      - name: Repository tests
+        run: ./scripts/run-tests.sh
+  # ---------------------------------------------------------------------------
   validate:
     name: Validate (repository + simulator build)
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
+    runs-on: ${{ needs.preflight.outputs.runner }}
+    needs: preflight
     timeout-minutes: 40
     steps:
       - name: Check out
@@ -94,53 +140,17 @@ jobs:
       - name: Validate repository
         run: ./scripts/validate.sh
 
-      - name: Resolve app
-        id: app
-        env:
-          APP_INPUT: ${{ inputs.app }}
-        run: |
-          # `inputs.app` is empty for push / pull_request, so the default is
-          # applied here rather than with an expression.
-          APP_SLUG="${APP_INPUT:-boone}"
-          python3 - "${APP_SLUG}" <<'PY'
-          import json, os, sys
-
-          slug = sys.argv[1]
-          with open("apps/registry.json", encoding="utf-8") as f:
-              registry = json.load(f)
-
-          app = next((a for a in registry["apps"] if a["slug"] == slug), None)
-          if app is None:
-              print(f"::error::App '{slug}' is not in apps/registry.json. See docs/ADD-NEW-APP.md.")
-              raise SystemExit(1)
-          if not app.get("project") or not app.get("scheme"):
-              print(f"::error::App '{slug}' has no project/scheme yet (status: {app.get('status')}). Finish docs/ADD-NEW-APP.md first.")
-              raise SystemExit(1)
-
-          outputs = {
-              "app_slug": slug,
-              "project": app["project"],
-              "scheme": app["scheme"],
-              "bundle_id": app.get("bundle_id", ""),
-              "source_mode": app.get("source_mode", "local"),
-          }
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              for key, value in outputs.items():
-                  out.write(f"{key}={value}\n")
-          print(f"App: {app['name']} ({app.get('bundle_id')}) - project {app['project']}, scheme {app['scheme']}, source {outputs['source_mode']}")
-          PY
-
       - name: Fetch source (remote apps only)
-        if: steps.app.outputs.source_mode == 'remote'
-        run: ./scripts/fetch-source.sh --app "${{ steps.app.outputs.app_slug }}"
+        if: needs.preflight.outputs.source_mode == 'remote'
+        run: ./scripts/fetch-source.sh --app "${{ needs.preflight.outputs.app }}"
 
       - name: Apply patches
-        run: ./scripts/apply-patches.sh --app "${{ steps.app.outputs.app_slug }}"
+        run: ./scripts/apply-patches.sh --app "${{ needs.preflight.outputs.app }}"
 
       - name: Build for simulator
         env:
-          PROJECT_PATH: ${{ steps.app.outputs.project }}
-          SCHEME_NAME: ${{ steps.app.outputs.scheme }}
+          PROJECT_PATH: ${{ needs.preflight.outputs.project }}
+          SCHEME_NAME: ${{ needs.preflight.outputs.scheme }}
         run: |
           # 'generic/platform=iOS Simulator' builds without booting a device,
           # which keeps this job short. The tests run in their own job.
@@ -155,9 +165,9 @@ jobs:
   # ---------------------------------------------------------------------------
   test:
     name: Unit tests
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
+    runs-on: ${{ needs.preflight.outputs.runner }}
     timeout-minutes: 40
-    needs: validate
+    needs: [preflight, validate]
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -171,33 +181,11 @@ jobs:
       - name: Select Xcode 26
         run: ./scripts/select-xcode.sh "${XCODE_MAJOR}"
 
-      - name: Resolve app
-        id: app
-        env:
-          APP_INPUT: ${{ inputs.app }}
-        run: |
-          APP_SLUG="${APP_INPUT:-boone}"
-          python3 - "${APP_SLUG}" <<'PY'
-          import json, os, sys
-
-          slug = sys.argv[1]
-          with open("apps/registry.json", encoding="utf-8") as f:
-              registry = json.load(f)
-          app = next((a for a in registry["apps"] if a["slug"] == slug), None)
-          if app is None or not app.get("project") or not app.get("scheme"):
-              print(f"::error::App '{slug}' cannot be resolved for testing.")
-              raise SystemExit(1)
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"app_slug={slug}\n")
-              out.write(f"project={app['project']}\n")
-              out.write(f"scheme={app['scheme']}\n")
-          PY
-
       - name: Fetch source (remote apps only)
-        run: ./scripts/fetch-source.sh --app "${{ steps.app.outputs.app_slug }}" || true
+        run: ./scripts/fetch-source.sh --app "${{ needs.preflight.outputs.app }}" || true
 
       - name: Apply patches
-        run: ./scripts/apply-patches.sh --app "${{ steps.app.outputs.app_slug }}"
+        run: ./scripts/apply-patches.sh --app "${{ needs.preflight.outputs.app }}"
 
       - name: Start the simulator
         id: sim
@@ -215,8 +203,8 @@ jobs:
 
       - name: Run unit tests
         env:
-          PROJECT_PATH: ${{ steps.app.outputs.project }}
-          SCHEME_NAME: ${{ steps.app.outputs.scheme }}
+          PROJECT_PATH: ${{ needs.preflight.outputs.project }}
+          SCHEME_NAME: ${{ needs.preflight.outputs.scheme }}
           UDID: ${{ steps.sim.outputs.udid }}
         run: |
           [ -n "${UDID}" ] || { echo "::error::No simulator was selected."; exit 1; }
@@ -233,9 +221,9 @@ jobs:
   # ---------------------------------------------------------------------------
   build-ipa:
     name: Build IPA
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
+    runs-on: ${{ needs.preflight.outputs.runner }}
     timeout-minutes: 40
-    needs: validate
+    needs: [preflight, validate]
     # Never on a pull request: PRs (especially from forks) must not reach
     # signing material, and must not publish artefacts.
     if: github.event_name != 'pull_request'
@@ -258,46 +246,12 @@ jobs:
       - name: Validate repository
         run: ./scripts/validate.sh
 
-      - name: Resolve app
-        id: app
-        env:
-          APP_INPUT: ${{ inputs.app }}
-        run: |
-          APP_SLUG="${APP_INPUT:-boone}"
-          python3 - "${APP_SLUG}" <<'PY'
-          import json, os, sys
-
-          slug = sys.argv[1]
-          with open("apps/registry.json", encoding="utf-8") as f:
-              registry = json.load(f)
-
-          app = next((a for a in registry["apps"] if a["slug"] == slug), None)
-          if app is None:
-              print(f"::error::App '{slug}' is not in apps/registry.json. See docs/ADD-NEW-APP.md.")
-              raise SystemExit(1)
-          if not app.get("project") or not app.get("scheme"):
-              print(f"::error::App '{slug}' has no project/scheme yet (status: {app.get('status')}).")
-              raise SystemExit(1)
-
-          outputs = {
-              "app_slug": slug,
-              "project": app["project"],
-              "scheme": app["scheme"],
-              "bundle_id": app.get("bundle_id", ""),
-              "source_mode": app.get("source_mode", "local"),
-          }
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              for key, value in outputs.items():
-                  out.write(f"{key}={value}\n")
-          print(f"App: {app['name']} ({app.get('bundle_id')}) - project {app['project']}, scheme {app['scheme']}")
-          PY
-
       - name: Fetch pinned source (remote apps only)
-        if: steps.app.outputs.source_mode == 'remote'
-        run: ./scripts/fetch-source.sh --app "${{ steps.app.outputs.app_slug }}"
+        if: needs.preflight.outputs.source_mode == 'remote'
+        run: ./scripts/fetch-source.sh --app "${{ needs.preflight.outputs.app }}"
 
       - name: Apply patches
-        run: ./scripts/apply-patches.sh --app "${{ steps.app.outputs.app_slug }}"
+        run: ./scripts/apply-patches.sh --app "${{ needs.preflight.outputs.app }}"
 
       - name: Check signing secrets
         id: signing
@@ -372,7 +326,7 @@ jobs:
 
       - name: Archive and export unsigned IPA
         if: steps.plan.outputs.unsigned == 'true'
-        run: ./scripts/build-ipa.sh --unsigned --app "${{ steps.app.outputs.app_slug }}"
+        run: ./scripts/build-ipa.sh --unsigned --app "${{ needs.preflight.outputs.app }}"
 
       - name: Archive and export signed IPA
         if: steps.plan.outputs.signed == 'true'
@@ -381,18 +335,18 @@ jobs:
           # setup-signing.sh. Do not re-declare them here: the `env` context is
           # evaluated before that step runs and would pass empty strings.
           TEAM_ID: ${{ secrets.TEAM_ID }}
-          BUNDLE_ID: ${{ steps.app.outputs.bundle_id }}
+          BUNDLE_ID: ${{ needs.preflight.outputs.bundle_id }}
         run: |
           ./scripts/build-ipa.sh --signed \
-            --app "${{ steps.app.outputs.app_slug }}" \
+            --app "${{ needs.preflight.outputs.app }}" \
             --export-method "${{ steps.plan.outputs.export_method }}"
 
       - name: Verify the unsigned IPA really exists
         if: steps.plan.outputs.unsigned == 'true'
         env:
-          SCHEME_NAME: ${{ steps.app.outputs.scheme }}
+          IPA_NAME: ${{ needs.preflight.outputs.ipa_name }}
         run: |
-          IPA="build/${SCHEME_NAME}-unsigned.ipa"
+          IPA="build/${IPA_NAME}"
           if [ ! -s "${IPA}" ]; then
             echo "::error::Expected ${IPA} but no such file was produced."
             exit 1
@@ -413,15 +367,15 @@ jobs:
           {
             echo "| artifact | size (bytes) |"
             echo "| --- | --- |"
-            echo "| ${SCHEME_NAME}-unsigned.ipa | $(wc -c < "${IPA}" | tr -d ' ') |"
+            echo "| ${IPA_NAME} | $(wc -c < "${IPA}" | tr -d ' ') |"
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload unsigned IPA
         if: steps.plan.outputs.unsigned == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.app.outputs.scheme }}-unsigned.ipa
-          path: build/${{ steps.app.outputs.scheme }}-unsigned.ipa
+          name: ${{ needs.preflight.outputs.ipa_name }}
+          path: build/${{ needs.preflight.outputs.ipa_name }}
           if-no-files-found: error
           retention-days: 30
 
@@ -429,7 +383,7 @@ jobs:
         if: steps.plan.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.app.outputs.scheme }}-signed.ipa
+          name: ${{ needs.preflight.outputs.scheme }}-signed.ipa
           path: build/export/*.ipa
           if-no-files-found: error
           retention-days: 30

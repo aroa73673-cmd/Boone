@@ -65,15 +65,18 @@ def main(argv):
         print(json.dumps({"include": active}))
         return 0
 
-    if not args.slug:
+    # An empty slug means "the registry's default_app", which is how push and
+    # pull_request runs pick the app without any YAML edit.
+    slug = args.slug or (registry.get("default_app") or "")
+    if not slug:
         print(
-            "::error::No app given. Registered apps: %s"
-            % (", ".join(registry_lib.slugs(registry)) or "(none)")
+            "::error::No app given and the registry has no default_app. "
+            "Registered apps: %s" % (", ".join(registry_lib.slugs(registry)) or "(none)")
         )
         return 2
 
     try:
-        view = registry_lib.resolve(registry, args.slug)
+        view = registry_lib.resolve(registry, slug)
     except registry_lib.RegistryError as error:
         print("::error::%s" % error)
         return 1
