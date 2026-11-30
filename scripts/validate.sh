@@ -61,6 +61,7 @@ for path in \
   scripts/provenance_lib.py \
   tests/test_provenance.py \
   tests/test_apply_patches.py \
+  tests/test_fetch_source.py \
   tests/test_rewrite_bundle_id.py \
   tests/test_preflight.py \
   docs/ARCHITECTURE.md \

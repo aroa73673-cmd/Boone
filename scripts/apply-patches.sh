@@ -72,16 +72,17 @@ fi
 [[ -n "${SLUG}" ]] || fail "no --app given and the registry has no default_app."
 [[ "${SLUG}" =~ ^[a-z][a-z0-9-]{0,40}$ ]] || fail "invalid app slug '${SLUG}'."
 
-IFS=$'\t' read -r MODE DECLARED PROJECT < <(python3 - "${REGISTRY}" "${SLUG}" <<'PY'
+# "|" is not whitespace, so an empty declared list does not shift the fields.
+IFS='|' read -r MODE DECLARED PROJECT < <(python3 - "${REGISTRY}" "${SLUG}" <<'PY'
 import json, sys
 registry_path, slug = sys.argv[1], sys.argv[2]
 with open(registry_path, encoding="utf-8") as f:
     registry = json.load(f)
 app = next((a for a in registry.get("apps", []) if a.get("slug") == slug), None)
 if app is None:
-    print("MISSING\t\t")
+    print("|".join(["MISSING", "", ""]))
 else:
-    print("\t".join([
+    print("|".join([
         str(app.get("source_mode") or "local"),
         ",".join(app.get("patches") or []),
         app.get("project") or "",
