@@ -1,0 +1,62 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/
+*.moved-aside
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Swift Package Manager
+.swiftpm/
+.build/
+Packages/
+
+# CocoaPods
+Pods/
+Podfile.lock
+
+# fastlane (not used by default, ignored if ever added)
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/
+fastlane/test_output/
+
+# Signing material — NEVER commit these
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.key
+*.pem
+*.cer
+*.certSigningRequest
+ExportOptions.plist
+!config/ExportOptions-*.plist
+
+# Secrets / local config
+.env
+.env.*
+*.secret
+secrets/
+
+# Editor / tooling
+.vscode/
+.idea/
+*.swp
+*~
