@@ -2,11 +2,14 @@
 # apply-patches.sh — Apply an app's numbered patches, deterministically.
 #
 # Usage:
-#   ./scripts/apply-patches.sh [--app SLUG] [--check] [--reverse]
+#   ./scripts/apply-patches.sh [--app SLUG] [--check] [--reverse] [--list]
 #
 #   --app SLUG   App slug from apps/registry.json (default: default_app)
 #   --check      Dry run: verify every patch applies, change nothing
 #   --reverse    Un-apply the recorded patches, newest first
+#   --list       Print the ledger (name, SHA-256, applied) and exit; also
+#                writes patches_json to $GITHUB_OUTPUT for provenance
+#   --patches-dir DIR  read patches from DIR instead of apps/<slug>/patches
 #
 # Rules this script enforces:
 #   * Patch files live in apps/<slug>/patches/ and are named
@@ -34,16 +37,25 @@ REGISTRY="apps/registry.json"
 SLUG=""
 CHECK_ONLY=0
 REVERSE=0
+LIST_ONLY=0
+JSON_OUT=0
+PATCH_DIR_OVERRIDE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --app)     [[ $# -ge 2 ]] || fail "--app needs a value"; SLUG="$2"; shift 2 ;;
     --check)   CHECK_ONLY=1; shift ;;
     --reverse) REVERSE=1; shift ;;
+    --list)    LIST_ONLY=1; shift ;;
+    --json)    JSON_OUT=1; shift ;;
+    --patches-dir) [[ $# -ge 2 ]] || fail "--patches-dir needs a value"; PATCH_DIR_OVERRIDE="$2"; shift 2 ;;
     -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *)         fail "unknown argument: $1 (run --help)" ;;
   esac
 done
+
+# --json is the machine-readable form of the ledger, so it implies --list.
+[[ "${JSON_OUT}" -eq 1 ]] && LIST_ONLY=1
 
 [[ -f "${REGISTRY}" ]] || fail "apps/registry.json not found (run from the repository)."
 command -v git >/dev/null 2>&1 || fail "git is required (patches are applied with 'git apply')."
@@ -80,7 +92,45 @@ PY
 [[ "${MODE}" != "MISSING" ]] || fail "app '${SLUG}' is not registered in apps/registry.json."
 
 PATCH_DIR="apps/${SLUG}/patches"
+[[ -n "${PATCH_DIR_OVERRIDE}" ]] && PATCH_DIR="${PATCH_DIR_OVERRIDE}"
 STATE_FILE="${PATCH_DIR}/.applied"
+
+# --- Ledger mode: no target required, nothing is applied ---------------------
+if [[ "${LIST_ONLY}" -eq 1 ]]; then
+  python3 - "${PATCH_DIR}" "${STATE_FILE}" "${JSON_OUT}" <<PY
+import hashlib, json, os, sys
+
+patch_dir, state_file, json_out = sys.argv[1:4]
+names = sorted(n for n in os.listdir(patch_dir) if n.endswith(".patch")) if os.path.isdir(patch_dir) else []
+applied = set()
+if os.path.isfile(state_file):
+    with open(state_file, encoding="utf-8") as handle:
+        applied = {line.strip() for line in handle if line.strip()}
+
+entries = []
+for name in names:
+    path = os.path.join(patch_dir, name)
+    with open(path, "rb") as handle:
+        digest = hashlib.sha256(handle.read()).hexdigest()
+    entries.append({"name": name, "sha256": digest, "applied": name in applied,
+                    "bytes": os.path.getsize(path)})
+
+if json_out == "1":
+    print(json.dumps(entries))
+else:
+    print("  %-42s %-16s %s" % ("patch", "sha256", "applied"))
+    for entry in entries:
+        print("  %-42s %-16s %s" % (entry["name"], entry["sha256"][:16],
+                                    "yes" if entry["applied"] else "no"))
+    print("  %d patch(es)" % len(entries))
+
+output = os.environ.get("GITHUB_OUTPUT")
+if output:
+    with open(output, "a", encoding="utf-8") as handle:
+        handle.write("patches_json=%s\n" % json.dumps(entries))
+PY
+  exit 0
+fi
 
 # Where do the patches land? Remote apps are patched in the fetched clone;
 # local apps are patched in this repository.

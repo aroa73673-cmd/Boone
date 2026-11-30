@@ -57,6 +57,10 @@ for path in \
   tests/test_registry.py \
   scripts/preflight.sh \
   scripts/rewrite-bundle-id.sh \
+  scripts/write-provenance.sh \
+  scripts/provenance_lib.py \
+  tests/test_provenance.py \
+  tests/test_apply_patches.py \
   tests/test_rewrite_bundle_id.py \
   tests/test_preflight.py \
   docs/ARCHITECTURE.md \
@@ -186,8 +190,13 @@ for entry in runners:
     if entry == "ubuntu-latest":
         continue
     problems.append(f"unexpected runner label '{entry}': use the preflight runner output or macos-26")
-need(runners.count("ubuntu-latest") == 1,
-     "preflight must be the only Linux job (ubuntu-latest)")
+# Only the two jobs that need no macOS toolchain may run on ubuntu-latest:
+# preflight (resolve + tests) and release (gh release create).
+need(runners.count("ubuntu-latest") == 2,
+     "only preflight and release may run on ubuntu-latest")
+release_block = text.split("\n  release:")
+need(len(release_block) == 2 and "runs-on: ubuntu-latest" in release_block[1],
+     "the release job must run on ubuntu-latest")
 need(sum(1 for entry in runners if "needs.preflight.outputs.runner" in entry) >= 2,
      "the macOS jobs must run on the runner preflight resolved")
 need(not any("-large" in entry or "-xlarge" in entry for entry in runners),
@@ -200,6 +209,17 @@ need("steps.r.outputs.app_slug" in text, "the preflight job produces no app outp
 need("scripts/resolve-app.py" in text,
      "the workflow must resolve the app with scripts/resolve-app.py, not inline Python")
 need("scripts/preflight.sh" in text, "the workflow never runs scripts/preflight.sh")
+
+# V11: provenance is mandatory in the build job and uploaded with the IPA.
+need("write-provenance.sh" in text, "the workflow never writes provenance")
+need(re.search(r"name: provenance-\$\{\{ needs\.preflight\.outputs\.app \}\}\n"
+               r"\s+path: build/provenance\n"
+               r"\s+if-no-files-found: error", text) is not None,
+     "the provenance artifact must be uploaded from build/provenance with if-no-files-found: error")
+need(re.search(r"\n  release:\n", text) is not None, "the release job is missing")
+need("inputs.publish_release" in text, "the release job must be gated on publish_release")
+need(re.search(r"\n  release:\n(?:.*\n)*?\s+permissions:\n\s+contents: write", text) is not None,
+     "the release job must be the one job with contents: write")
 
 # V10: identity rewriting happens before the archive, verification after it.
 package = text.split("\n  build-ipa:")

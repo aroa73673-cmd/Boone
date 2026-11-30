@@ -57,6 +57,11 @@ on:
           - ad-hoc
           - development
           - app-store-connect
+      publish_release:
+        description: 'Publish a GitHub Release with the IPA and its provenance'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -258,6 +263,10 @@ jobs:
       - name: Apply patches
         run: ./scripts/apply-patches.sh --app "${{ needs.preflight.outputs.app }}"
 
+      - name: Record the start time
+        id: started
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
+
       - name: Rewrite and check the bundle identifier
         # Fetched apps ship with the upstream identifier. This rewrites it in the
         # project before any xcodebuild runs, and the archive is verified after.
@@ -384,6 +393,29 @@ jobs:
             echo "| ${IPA_NAME} | $(wc -c < "${IPA}" | tr -d ' ') |"
           } >> "${GITHUB_STEP_SUMMARY}"
 
+      - name: Write provenance
+        # No IPA means no manifest: this step fails rather than describing a
+        # build that produced nothing.
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          RUN_STARTED_AT: ${{ steps.started.outputs.at }}
+          RUNNER_LABEL: ${{ needs.preflight.outputs.runner }}
+        run: |
+          IPA="$(find build -maxdepth 2 -name '*.ipa' -print -quit)"
+          if [ -z "${IPA}" ]; then
+            echo "::error::No IPA found in build/; provenance requires one."
+            exit 1
+          fi
+          ./scripts/write-provenance.sh --app "${{ needs.preflight.outputs.app }}" --ipa "${IPA}"
+
+      - name: Upload provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: provenance-${{ needs.preflight.outputs.app }}
+          path: build/provenance
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload unsigned IPA
         if: steps.plan.outputs.unsigned == 'true'
         uses: actions/upload-artifact@v4
@@ -401,3 +433,38 @@ jobs:
           path: build/export/*.ipa
           if-no-files-found: error
           retention-days: 30
+  # ---------------------------------------------------------------------------
+  # The only job with write access. Off by default: a release is permanent
+  # distribution, so it happens only when a human ticks publish_release.
+  release:
+    name: Publish release
+    needs: [preflight, build-ipa]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.preflight.outputs.ipa_name }}
+          path: dist
+
+      - name: Download the provenance
+        uses: actions/download-artifact@v4
+        with:
+          name: provenance-${{ needs.preflight.outputs.app }}
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP: ${{ needs.preflight.outputs.app }}
+          RUN_NUMBER: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="build/${APP}/${RUN_NUMBER}"
+          gh release create "${TAG}" dist/* \
+            --repo "${REPO}" \
+            --title "${APP} build ${RUN_NUMBER}" \
+            --notes-file dist/provenance.md
