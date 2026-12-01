@@ -128,6 +128,15 @@ else
   bad "apps/registry.json schema check" "run: python3 scripts/validate-registry.py"
 fi
 
+# Regression (run 46541660429): an app whose registered bundle id already
+# equals its original must pass --check. The rewrite is a no-op there, and
+# the leftover self-check used to read the remaining identifier as a failure.
+if bash scripts/rewrite-bundle-id.sh --app boone --check >/dev/null 2>&1; then
+  ok "rewrite --check passes for boone (registered id equals original)"
+else
+  bad "rewrite --check fails for boone" "run: bash scripts/rewrite-bundle-id.sh --app boone --check"
+fi
+
 # ---------------------------------------------------------------------------
 section "Workflow YAML syntax"
 # ---------------------------------------------------------------------------

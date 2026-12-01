@@ -124,6 +124,22 @@ class RewriteTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout)
             self.assertIn("Dry run passed", result.stdout)
 
+    def test_equal_ids_are_a_no_op(self):
+        # Regression (run 46541660429): when the registered id already equals
+        # the original, the rewrite is a no-op and must pass --check and
+        # rewrite instead of failing on the identifier left in project.pbxproj.
+        with Tree(bundle_id_original=NEW_ID) as tree:
+            pbx = os.path.join(tree.tree, "Demo.xcodeproj", "project.pbxproj")
+            with open(pbx, "w", encoding="utf-8") as out:
+                out.write("PRODUCT_BUNDLE_IDENTIFIER = %s;\n" % NEW_ID)
+            result = tree.run("--target", tree.tree, "--check")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("nothing to rewrite", result.stdout)
+            result = tree.run("--target", tree.tree)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("nothing to rewrite", result.stdout)
+            self.assertIn(NEW_ID, tree.read("Demo.xcodeproj/project.pbxproj"))
+
     def test_godot_export_preset_is_rewritten(self):
         with Tree(build_type="godot") as tree:
             with open(os.path.join(tree.tree, "export_presets.cfg"), "w", encoding="utf-8") as out:

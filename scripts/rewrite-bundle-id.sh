@@ -106,6 +106,16 @@ if [[ -z "${TARGET}" ]]; then
 fi
 [[ -d "${TARGET}" ]] || fail "target directory ${TARGET} does not exist."
 
+# An app whose registered id already equals the original has nothing to
+# rewrite. Running the rewrite anyway is a no-op, and its leftover self-check
+# can only fail: the identifier legitimately remains in project.pbxproj.
+if [[ -n "${OLD_ID}" && "${OLD_ID}" == "${NEW_ID}" ]]; then
+  echo "=== rewrite-bundle-id: ${SLUG} ==="
+  note "target: ${TARGET:-<auto>}"
+  note "bundle id: ${NEW_ID} (nothing to rewrite)"
+  exit 0
+fi
+
 echo "=== rewrite-bundle-id: ${SLUG} ==="
 note "target: ${TARGET}"
 note "bundle id: ${OLD_ID:-<unknown>} -> ${NEW_ID}"
