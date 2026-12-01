@@ -40,7 +40,7 @@ mode this system must never have.
 ## Verifying a downloaded build (any machine, no Xcode)
 
 ```bash
-python3 scripts/verify-ipa.py <ipa_name>   # ZIP, Payload/<App>.app, arm64 Mach-O
+python3 scripts/verify-ipa.py <ipa_name>   # ZIP, Payload/<App>.app, arm64 iOS executable
 shasum -a 256 -c <ipa_name>.sha256
 unzip -p <ipa_name> 'Payload/*.app/Info.plist' > /tmp/i.plist
 python3 -c 'import plistlib;print(plistlib.load(open("/tmp/i.plist","rb"))["CFBundleIdentifier"])'

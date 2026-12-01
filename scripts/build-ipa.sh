@@ -208,7 +208,8 @@ else
   (cd "${STAGE_DIR}" && zip -qr "${OLDPWD}/${IPA_PATH}" Payload)
   # A file called .ipa is not an IPA until it is proven to be one. The shared
   # verifier checks the ZIP, Payload/<App>.app, Info.plist, and that the app
-  # executable is a real arm64 Mach-O image; a non-empty file would pass a
+  # executable is an arm64 iOS device executable (MH_EXECUTE with the iOS
+  # platform in LC_BUILD_VERSION); a non-empty file would pass a
   # weaker check.
   python3 "${ROOT}/scripts/verify-ipa.py" "${IPA_PATH}" \
     || fail "Unsigned IPA failed verification: ${IPA_PATH}"
