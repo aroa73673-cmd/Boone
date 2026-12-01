@@ -21,57 +21,72 @@ class StorageTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.store = storage.UploadStore(self._tmp.name)
 
-    def _upload(self, payload: bytes, filename: str = "app.ipa") -> dict:
-        record = self.store.create(filename=filename, size=len(payload))
-        return self.store.write(record["upload_id"], payload)
+    def _upload(self, payload: bytes, filename: str = "app.ipa", expected: str | None = None):
+        record = self.store.create(filename=filename, declared_size=len(payload))
+        self.store.write_stream(record.upload_id, [payload], expected_sha256=expected)
+        return self.store.get(record.upload_id)
 
-    def test_upload_round_trip(self) -> None:
-        data = b"PK\x03\x04" + b"x" * 4096
-        record = self._upload(data)
-        self.assertEqual(record["size"], len(data))
-        self.assertEqual(record["sha256"], hashlib.sha256(data).hexdigest())
+    def test_upload_roundtrip_and_sha256(self) -> None:
+        payload = b"PK\x03\x04" + b"x" * 4096
+        digest = hashlib.sha256(payload).hexdigest()
+        record = self._upload(payload, expected=digest)
+        self.assertEqual(record.sha256, digest)
+        self.assertEqual(record.size_bytes, len(payload))
+        self.assertTrue(record.verified)
+        path = self.store.blob_path(record.upload_id)
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(), payload)
 
-    def test_digest_mismatch_is_rejected(self) -> None:
-        record = self.store.create(filename="a.ipa", size=4)
-        with self.assertRaises(storage.DigestMismatch):
-            self.store.write(record["upload_id"], b"abcd", expected_sha256="0" * 64)
+    def test_sha256_mismatch_is_refused(self) -> None:
+        with self.assertRaises(storage.UploadRejected):
+            self._upload(b"data", expected="0" * 64)
 
-    def test_declared_size_limit(self) -> None:
-        with self.assertRaises(storage.UploadTooLarge):
-            self.store.create(filename="big.ipa", size=600 * 1024 * 1024)
+    def test_size_limit_is_enforced_while_streaming(self) -> None:
+        store = storage.UploadStore(self._tmp.name + "/tiny", max_bytes=16)
+        record = store.create(filename="big.ipa", declared_size=4)
+        with self.assertRaises(storage.UploadRejected):
+            store.write_stream(record.upload_id, [b"x" * 64])
 
-    def test_written_size_limit(self) -> None:
-        record = self.store.create(filename="big.ipa", size=4)
-        with self.assertRaises(storage.UploadTooLarge):
-            self.store.write(record["upload_id"], b"x" * (600 * 1024 * 1024))
+    def test_declared_size_limit_is_enforced(self) -> None:
+        store = storage.UploadStore(self._tmp.name + "/tiny2", max_bytes=16)
+        with self.assertRaises(storage.UploadRejected):
+            store.create(filename="big.ipa", declared_size=600 * 1024 * 1024)
 
-    def test_expiry_on_read(self) -> None:
-        record = self.store.create(filename="e.ipa", size=1, ttl_seconds=0)
-        self.store.write(record["upload_id"], b"x")
-        with self.assertRaises(storage.UploadExpired):
-            self.store.get(record["upload_id"])
+    def test_unknown_upload_is_refused(self) -> None:
+        with self.assertRaises(storage.UploadNotFound):
+            self.store.get("0" * 32)
+
+    def test_expiry_is_enforced_on_read(self) -> None:
+        store = storage.UploadStore(self._tmp.name + "/exp", ttl_seconds=0)
+        record = store.create(filename="old.ipa", declared_size=1)
+        store.write_stream(record.upload_id, [b"x"])
+        time.sleep(0.01)
+        with self.assertRaises(storage.UploadNotFound):
+            store.get(record.upload_id)
 
     def test_sweep_removes_expired(self) -> None:
-        record = self.store.create(filename="e.ipa", size=1, ttl_seconds=0)
-        self.store.write(record["upload_id"], b"x")
-        removed = self.store.sweep()
+        store = storage.UploadStore(self._tmp.name + "/sweep", ttl_seconds=0)
+        record = store.create(filename="old.ipa", declared_size=1)
+        store.write_stream(record.upload_id, [b"x"])
+        time.sleep(0.01)
+        removed = store.sweep()
         self.assertGreaterEqual(removed, 1)
 
-    def test_delete(self) -> None:
-        record = self._upload(b"abc")
-        self.store.delete(record["upload_id"])
+    def test_delete_removes_the_upload(self) -> None:
+        record = self._upload(b"gone")
+        self.store.delete(record.upload_id)
         with self.assertRaises(storage.UploadNotFound):
-            self.store.get(record["upload_id"])
+            self.store.get(record.upload_id)
 
-    def test_stats(self) -> None:
+    def test_stats_reports_uploads(self) -> None:
         self._upload(b"abc")
         stats = self.store.stats()
         self.assertGreaterEqual(stats["uploads"], 1)
 
     def test_report_round_trip(self) -> None:
         record = self._upload(b"abc")
-        self.store.save_report(record["upload_id"], {"ok": True})
-        self.assertEqual(self.store.load_report(record["upload_id"]), {"ok": True})
+        self.store.save_report(record.upload_id, {"ok": True})
+        self.assertEqual(self.store.load_report(record.upload_id), {"ok": True})
 
 
 if __name__ == "__main__":
