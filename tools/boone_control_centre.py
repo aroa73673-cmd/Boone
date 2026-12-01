@@ -228,6 +228,18 @@ def dispatch_build(inputs: Dict[str, Any]) -> Dict[str, Any]:
 # ------------------------------------------------------------------ projects
 
 
+def load_report_or_404(report_id: str) -> Dict[str, Any]:
+    """STORE.load_report raises for a missing or expired report; a client asking
+    for one that does not exist must see 404, never a 500."""
+    try:
+        report = STORE.load_report(report_id)
+    except boone_storage.StorageError as error:
+        raise Problem(404, "report not found or expired") from error
+    if not report:
+        raise Problem(404, "report not found or expired")
+    return report
+
+
 def _project_dir(project_id: str) -> str:
     return os.path.join(PROJECTS_DIR, project_id)
 
@@ -242,9 +254,7 @@ def generate_project(spec_payload: Optional[dict], report_id: Optional[str]) -> 
     elif report_id:
         if not UPLOAD_ID_RE.match(report_id):
             raise Problem(400, "invalid report id")
-        report = STORE.load_report(report_id)
-        if not report:
-            raise Problem(404, "report not found or expired")
+        report = load_report_or_404(report_id)
         spec = boone_reconstruct.spec_from_report(report)
         basis = "analyzer report %s" % report_id
     else:
@@ -385,9 +395,7 @@ def route_ai(payload: Dict[str, Any]) -> Dict[str, Any]:
     report_id = str(payload.get("report_id") or "")
     if not UPLOAD_ID_RE.match(report_id):
         raise Problem(400, "invalid report id")
-    report = STORE.load_report(report_id)
-    if not report:
-        raise Problem(404, "report not found or expired")
+    report = load_report_or_404(report_id)
     question = str(payload.get("question") or "Summarise this app for a developer.")[:2000]
     try:
         return boone_ai.explain(report, question, CONFIG.settings())
@@ -429,6 +437,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         for key, value in (headers or {}).items():
             self.send_header(key, value)
+        if status >= 400 and self.command in ("POST", "PUT", "DELETE"):
+            # An error can be sent before the request body is read (401, 404,
+            # 413 ...). On a keep-alive connection the unread bytes would be
+            # parsed as the next request, so the connection is closed instead.
+            self.send_header("Connection", "close")
+            self.close_connection = True
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -477,7 +491,8 @@ class Handler(BaseHTTPRequestHandler):
                 full = os.path.join(WEB_DIR, name)
                 if not os.path.isfile(full):
                     raise Problem(404, "UI asset missing: %s" % name)
-                body = open(full, "rb").read()
+                with open(full, "rb") as handle:
+                    body = handle.read()
                 headers = {"Content-Security-Policy": "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:"}
                 self._send(200, body, content_type, headers)
                 return
@@ -501,9 +516,7 @@ class Handler(BaseHTTPRequestHandler):
             report = re.match(r"^/api/reports/([0-9a-f]{32})(/html)?$", path)
             if report:
                 report_id, want_html = report.group(1), bool(report.group(2))
-                payload = STORE.load_report(report_id)
-                if not payload:
-                    raise Problem(404, "report not found or expired")
+                payload = load_report_or_404(report_id)
                 if want_html:
                     body = boone_analyzer.render_html(payload).encode("utf-8")
                     self._send(200, body, "text/html; charset=utf-8")
@@ -536,7 +549,8 @@ class Handler(BaseHTTPRequestHandler):
                 archive = os.path.join(PROJECTS_DIR, project_id + ".zip")
                 if not os.path.isfile(archive):
                     raise Problem(404, "project not found")
-                body = open(archive, "rb").read()
+                with open(archive, "rb") as handle:
+                    body = handle.read()
                 self._send(
                     200,
                     body,
@@ -657,7 +671,10 @@ class Handler(BaseHTTPRequestHandler):
 def build_server(host: Optional[str] = None, port: Optional[int] = None) -> ThreadingHTTPServer:
     os.makedirs(CONFIG.data_dir, mode=0o700, exist_ok=True)
     os.makedirs(PROJECTS_DIR, mode=0o700, exist_ok=True)
-    return ThreadingHTTPServer((host or CONFIG.host, port or CONFIG.port), Handler)
+    # `is None`, not `or`: port 0 asks the OS for a free port (used by the tests).
+    return ThreadingHTTPServer(
+        (CONFIG.host if host is None else host, CONFIG.port if port is None else port), Handler
+    )
 
 
 def main(argv: Optional[list] = None) -> int:
