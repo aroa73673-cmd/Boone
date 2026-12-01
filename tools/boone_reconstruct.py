@@ -853,6 +853,13 @@ def validate_project(out_dir: str) -> List[str]:
     for relative in swift_files_found:
         if relative not in text:
             problems.append("Swift file %s is not referenced by project.pbxproj" % relative)
+    # The reverse direction matters too: a project that still lists a deleted
+    # file fails to compile, so validation must catch it here rather than on CI.
+    for relative in sorted(set(re.findall(r'path = "([^"]+\.swift)"', text))):
+        if relative not in swift_files_found:
+            problems.append(
+                "Swift file %s is referenced by project.pbxproj but missing on disk" % relative
+            )
 
     info = os.path.join(source_root, "Info.plist")
     if not os.path.isfile(info):
