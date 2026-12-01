@@ -72,7 +72,7 @@ __pycache__/
 *.pyc
 
 # Editor / tooling
-.vscode/
-.idea
+.vscode
+.idea/
 *.swp
 *~
