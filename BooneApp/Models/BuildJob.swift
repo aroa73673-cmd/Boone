@@ -176,6 +176,36 @@ struct BuildJob: Identifiable, Codable, Equatable, Hashable, Sendable {
         steps = try c.decodeIfPresent([BuildStep].self, forKey: .steps) ?? []
     }
 
+    /// Required because `init(from:)` is handwritten. Swift does not synthesize `encode(to:)` in that case.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(buildId, forKey: .buildId)
+        try c.encode(targetType, forKey: .targetType)
+        try c.encode(appSlug, forKey: .appSlug)
+        try c.encode(appName, forKey: .appName)
+        try c.encodeIfPresent(projectId, forKey: .projectId)
+        try c.encode(bundleId, forKey: .bundleId)
+        try c.encode(scheme, forKey: .scheme)
+        try c.encode(configuration, forKey: .configuration)
+        try c.encode(lane, forKey: .lane)
+        try c.encode(buildUnsigned, forKey: .buildUnsigned)
+        try c.encode(buildSigned, forKey: .buildSigned)
+        try c.encode(exportMethod, forKey: .exportMethod)
+        try c.encode(backend, forKey: .backend)
+        try c.encode(status, forKey: .status)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encodeIfPresent(startedAt, forKey: .startedAt)
+        try c.encodeIfPresent(finishedAt, forKey: .finishedAt)
+        try c.encode(xcodeVersion, forKey: .xcodeVersion)
+        try c.encode(runner, forKey: .runner)
+        try c.encodeIfPresent(githubRunId, forKey: .githubRunId)
+        try c.encode(runNumber, forKey: .runNumber)
+        try c.encodeIfPresent(githubRunURL, forKey: .githubRunURL)
+        try c.encodeIfPresent(failureReason, forKey: .failureReason)
+        try c.encode(artifacts, forKey: .artifacts)
+        try c.encode(steps, forKey: .steps)
+    }
+
     var duration: TimeInterval? {
         guard let finishedAt else { return nil }
         let start = startedAt ?? createdAt

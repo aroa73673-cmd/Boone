@@ -27,6 +27,22 @@ private struct ErrorEnvelope: Decodable {
     let error: String?
 }
 
+/// `JSONEncoder.encode` is generic and will not accept `any Encodable`.
+/// This box calls the concrete `encode(to:)` so request bodies compile under Swift 6.
+private struct AnyEncodable: Encodable {
+    private let encodeImpl: (Encoder) throws -> Void
+
+    init(_ value: any Encodable) {
+        encodeImpl = { encoder in
+            try value.encode(to: encoder)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try encodeImpl(encoder)
+    }
+}
+
 /// Real async HTTP client talking to Boone Control Centre (`tools/boone_control_centre.py`).
 final class BooneAPIClient: Sendable {
     private let session: URLSession
@@ -112,7 +128,7 @@ final class BooneAPIClient: Sendable {
         body: (any Encodable)? = nil,
         headers: [String: String] = [:]
     ) async throws -> T {
-        let encodedBody = try body.map { try JSONEncoder().encode($0) }
+        let encodedBody = try body.map { try JSONEncoder().encode(AnyEncodable($0)) }
         let req = try makeRequest(path: path, method: method, jsonBody: encodedBody, headers: headers)
         return try await execute(type, request: req)
     }

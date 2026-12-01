@@ -25,6 +25,13 @@ enum BuildStatus: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// A handwritten `init(from:)` suppresses synthesized `encode(to:)`.
+    /// Write the raw name so the alias decoder and JSON round-trips stay aligned.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
     var displayName: String {
         switch self {
         case .neverBuilt: return "Never built"

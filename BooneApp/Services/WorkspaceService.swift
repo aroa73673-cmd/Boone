@@ -68,8 +68,8 @@ final class WorkspaceService: Sendable {
         return try BooneAPIClient.makeDecoder().decode(WorkspaceProject.self, from: data)
     }
 
-    func createFromSpec(appName: String, bundleId: String, minimumIOS: String, screens: [(name: String, title: String)]) async throws -> WorkspaceProject {
-        let screenList = screens.map { ["name": $0.name, "title": $0.title] }
+    func createFromSpec(appName: String, bundleId: String, minimumIOS: String, screens: [(String, String)]) async throws -> WorkspaceProject {
+        let screenList = screens.map { ["name": $0.0, "title": $0.1] }
         let data = try await api.requestRawJSON(
             path: "/api/workspace/projects",
             method: "POST",
