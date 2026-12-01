@@ -51,6 +51,7 @@ checks that:
 * the `.xcodeproj` and `project.pbxproj` exist and contain `PBXProject`,
   `PBXNativeTarget`, `PBXSourcesBuildPhase` and `rootObject`;
 * every `.swift` file on disk is referenced in the project file;
+* every `.swift` file the project file references still exists on disk;
 * braces balance in the project file and in every Swift file;
 * no generated file contains a `TODO`;
 * `Info.plist` parses as a plist and carries the bundle id.
