@@ -204,7 +204,7 @@ struct AnalyzeResponse: Codable, Sendable {
     }
 }
 
-struct PackageCapabilities: Codable, Sendable {
+struct PackageCapabilities: Codable, Equatable, Sendable {
     let sourceAvailable: Bool
     let rebuildable: Bool
     let inspectOnly: Bool
