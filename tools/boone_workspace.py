@@ -492,6 +492,8 @@ class WorkspaceManager:
             target = _safe_rel_path(self._files_dir(project_id), rel_path)
             if auto_snapshot:
                 self.create_snapshot(project_id, label="before edit %s" % os.path.basename(rel_path), actor=actor)
+                # create_snapshot persists its own metadata. Reload so this save cannot drop that entry.
+                meta = self._load_meta(project_id)
             before = ""
             if os.path.isfile(target):
                 with open(target, "r", encoding="utf-8", errors="replace") as handle:
@@ -566,6 +568,7 @@ class WorkspaceManager:
                         raise WorkspaceInvalid("unsafe character in build setting %s" % k)
 
             self.create_snapshot(project_id, label="before config update", actor=actor)
+            meta = self._load_meta(project_id)
             files_dir = self._files_dir(project_id)
             changed_files: List[str] = []
 
@@ -663,6 +666,7 @@ class WorkspaceManager:
                 raise WorkspaceInvalid("unsupported asset extension %r" % ext)
             target = _safe_rel_path(self._files_dir(project_id), rel_path)
             self.create_snapshot(project_id, label="before asset %s" % os.path.basename(rel_path), actor=actor)
+            meta = self._load_meta(project_id)
             os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
             with open(target, "wb") as handle:
                 handle.write(content_bytes)
@@ -761,8 +765,13 @@ class WorkspaceManager:
             meta = self._load_meta(project_id)
             snaps_dir = self._snapshots_dir(project_id)
             existing = meta.get("snapshots") or []
-            snap_id = "snap-%04d" % (len(existing) + 1)
-            target = os.path.join(snaps_dir, snap_id)
+            n = len(existing) + 1
+            while True:
+                snap_id = "snap-%04d" % n
+                target = os.path.join(snaps_dir, snap_id)
+                if not os.path.exists(target):
+                    break
+                n += 1
             files_dir = self._files_dir(project_id)
             if os.path.isdir(files_dir):
                 shutil.copytree(files_dir, target)
@@ -791,6 +800,7 @@ class WorkspaceManager:
             if not os.path.isdir(snap_path):
                 raise WorkspaceNotFound("snapshot %s not found" % snapshot_id)
             self.create_snapshot(project_id, label="before restore %s" % snapshot_id, actor=actor)
+            meta = self._load_meta(project_id)
             files_dir = self._files_dir(project_id)
             shutil.rmtree(files_dir, ignore_errors=True)
             shutil.copytree(snap_path, files_dir)

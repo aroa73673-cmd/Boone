@@ -842,7 +842,14 @@ def analyze_package(path: str) -> Dict[str, Any]:
         )
         return report
 
-    if _bundle_prefix(inspection.names) is not None or path.lower().endswith(".ipa"):
+    # Every stored upload is named blob.ipa. That suffix is not the caller's
+    # filename, so it must not force IPA analysis. A real IPA still matches
+    # Payload/<Name>.app. A project zip stored under blob.ipa is inspected
+    # as source. A path that actually ends in .ipa and has no app bundle
+    # still goes through IPA analysis so the missing-Payload error is reported.
+    bundle = _bundle_prefix(inspection.names)
+    stored_blob = os.path.basename(path).lower() == "blob.ipa"
+    if bundle is not None or (path.lower().endswith(".ipa") and not stored_blob):
         return analyze_ipa(path)
 
     report["archive"] = inspection.as_dict()

@@ -708,6 +708,20 @@ class MaintenanceTests(ControlCentreTestCase):
         self.assertEqual(updated["display_name"], "CC Workspace Renamed")
         self.assertEqual(updated["version"], "1.2.3")
         self.assertEqual(updated["build_number"], "42")
+        labels = [snap.get("label") for snap in updated.get("snapshots") or []]
+        self.assertIn("baseline-generated", labels)
+        self.assertIn("before config update", labels)
+        before = next(snap for snap in updated["snapshots"] if snap["label"] == "before config update")
+
+        status, restored = self.jcall(
+            "POST",
+            "/api/workspace/projects/%s/restore" % project_id,
+            {"snapshot_id": before["snapshot_id"]},
+        )
+        self.assertEqual(status, 200, restored)
+        self.assertNotEqual(restored.get("version"), "1.2.3")
+        restored_labels = [snap.get("label") for snap in restored.get("snapshots") or []]
+        self.assertIn("before restore %s" % before["snapshot_id"], restored_labels)
 
         status, deleted = self.jcall("DELETE", "/api/workspace/projects/" + project_id)
         self.assertEqual(status, 200)

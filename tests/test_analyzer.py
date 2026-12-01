@@ -99,6 +99,29 @@ class MetadataTests(AnalyzerTestCase):
         self.assertTrue(any("not an iOS app bundle" in e for e in report["errors"]))
         self.assertTrue(any("not an installable" in c["statement"] for c in report["conclusions"]))
 
+    def test_stored_blob_ipa_name_does_not_hide_an_xcode_project(self) -> None:
+        # Control Centre stores every upload as blob.ipa. The suffix is not the
+        # uploaded filename and must not force IPA analysis.
+        path = os.path.join(self.dir, "blob.ipa")
+        fx.write_zip(
+            path,
+            [
+                ("Demo.xcodeproj/project.pbxproj", b"PRODUCT_BUNDLE_IDENTIFIER = com.example.demo;"),
+                ("Demo/DemoApp.swift", b"import SwiftUI\n"),
+            ],
+        )
+        report = analyzer.analyze_package(path)
+        self.assertEqual(report["package_kind"], "xcode_project")
+        self.assertTrue(report["capabilities"]["source_available"])
+        self.assertTrue(report["capabilities"]["rebuildable"])
+
+    def test_stored_blob_ipa_with_payload_is_still_an_ipa(self) -> None:
+        path = os.path.join(self.dir, "blob.ipa")
+        fx.write_zip(path, [("Payload/Demo.app/Info.plist", fx.info_plist()), ("Payload/Demo.app/Demo", fx.macho())])
+        report = analyzer.analyze_package(path)
+        self.assertEqual(report["package_kind"], "ipa")
+        self.assertEqual(report["app"]["bundle_id"], "com.example.demo")
+
 
 class MachOTests(AnalyzerTestCase):
     def test_thin_arm64(self) -> None:
