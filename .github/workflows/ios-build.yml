@@ -451,18 +451,9 @@ jobs:
             echo "::error::Expected ${IPA} but no such file was produced."
             exit 1
           fi
-          python3 - "${IPA}" <<'PY'
-          import sys, zipfile
-          path = sys.argv[1]
-          try:
-              with zipfile.ZipFile(path) as archive:
-                  names = archive.namelist()
-          except zipfile.BadZipFile:
-              raise SystemExit(f"{path} is not a valid ZIP archive")
-          if not any(name.startswith("Payload/") and ".app/" in name for name in names):
-              raise SystemExit(f"{path} has no Payload/<App>.app structure")
-          print(f"{path}: valid ZIP, {len(names)} entries, Payload/<App>.app present")
-          PY
+          # The same verifier the packaging script and provenance use: ZIP,
+          # Payload/<App>.app, Info.plist, and a genuine arm64 Mach-O executable.
+          python3 scripts/verify-ipa.py "${IPA}"
           ls -lh "${IPA}"
           {
             echo "| artifact | size (bytes) |"
