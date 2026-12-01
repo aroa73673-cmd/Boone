@@ -45,9 +45,15 @@ class of bugs. On top of that it refuses:
 
 * absolute paths (`/etc/passwd`), drive-letter paths, `..` traversal;
 * symlinks and any member whose type is not a regular file or directory;
-* duplicate member names (a classic "overwrite the plist" trick);
-* entries whose compression ratio exceeds 200:1 (zip bombs);
+* duplicate member names, compared case-insensitively (a classic "overwrite the
+  plist" trick);
 * archives over 200 000 entries or 8 GiB uncompressed.
+
+An entry whose compression ratio exceeds 200:1 (above 64 KiB uncompressed) is
+**flagged, not refused**: it appears under `archive.suspicious_entries` and as a
+report warning. Nothing is ever extracted and every in-memory read is capped at
+64 MiB, so a decompression bomb cannot exhaust memory or disk, while legitimate
+zero-padded game assets are still analysed.
 
 Truncated zips, random bytes and files that are not zips raise `ArchiveError`
 and produce exit code 2. Refusals produce exit code 3 and an `archive.safe:

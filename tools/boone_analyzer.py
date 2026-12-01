@@ -201,9 +201,22 @@ def _path_problems(name: str) -> List[str]:
     return problems
 
 
+def _file_type_bits(info: zipfile.ZipInfo) -> int:
+    # Unix mode lives in the high 16 bits of external_attr. Zero means the
+    # writer recorded no Unix type (common for archives made on other systems).
+    return (info.external_attr >> 16) & 0xF000
+
+
 def _is_symlink(info: zipfile.ZipInfo) -> bool:
-    # Unix mode lives in the high 16 bits of external_attr; S_IFLNK is 0xA000.
-    return ((info.external_attr >> 16) & 0xF000) == 0xA000
+    # S_IFLNK is 0xA000.
+    return _file_type_bits(info) == 0xA000
+
+
+def _is_special(info: zipfile.ZipInfo) -> bool:
+    """True for a device, FIFO or socket entry: anything that is not a regular
+    file (0x8000) or a directory (0x4000). Symlinks are reported separately."""
+    bits = _file_type_bits(info)
+    return bits not in (0, 0x8000, 0x4000, 0xA000)
 
 
 @dataclass
@@ -276,10 +289,19 @@ def inspect_archive(path: str) -> ArchiveInspection:
                     inspection.unsafe_entries.append(
                         {"name": name, "reason": "symbolic link entry"}
                     )
+                elif _is_special(info):
+                    inspection.unsafe_entries.append(
+                        {"name": name, "reason": "entry is not a regular file or directory"}
+                    )
 
+                # Two members with one name let a reader and a validator disagree
+                # about which one is "the" Info.plist, so a duplicate is refused.
                 key = name.casefold()
                 if key in seen:
                     inspection.duplicate_entries.append(name)
+                    inspection.unsafe_entries.append(
+                        {"name": name, "reason": "duplicate member name"}
+                    )
                 else:
                     seen[key] = name
 
@@ -322,7 +344,11 @@ def inspect_archive(path: str) -> ArchiveInspection:
     return inspection
 
 
-def _read_member(archive: zipfile.ZipFile, name: str, limit: int = MAX_MEMBER_READ) -> bytes:
+def _read_member(archive: zipfile.ZipFile, name: str, limit: Optional[int] = None) -> bytes:
+    # Resolved per call so the module constant echoed in every report is the
+    # limit that is actually enforced (a default argument would freeze it).
+    if limit is None:
+        limit = MAX_MEMBER_READ
     info = archive.getinfo(name)
     if info.file_size > limit:
         raise ArchiveError(
@@ -580,6 +606,8 @@ def _conclusion(
 
 def analyze_ipa(path: str) -> Dict[str, Any]:
     """Analyse an IPA. Returns a report dict; raises ArchiveError if unusable."""
+    if not os.path.isfile(path):
+        raise ArchiveError("no such file: %s" % path)
     report: Dict[str, Any] = {
         "schema": REPORT_SCHEMA,
         "tool": {"name": TOOL_NAME, "version": TOOL_VERSION},
@@ -620,6 +648,11 @@ def analyze_ipa(path: str) -> Dict[str, Any]:
         return report
 
     report["archive"] = inspection.as_dict()
+    for entry in inspection.suspicious_entries:
+        report["warnings"].append(
+            "%s: %s (ratio %s:1); read in memory only, never extracted"
+            % (entry["name"], entry["reason"], entry.get("ratio"))
+        )
 
     with zipfile.ZipFile(path, "r") as archive:
         prefix = _bundle_prefix(inspection.names)
@@ -694,7 +727,7 @@ def _app_facts(
         "display_name": info.get("CFBundleDisplayName"),
         "version": info.get("CFBundleShortVersionString"),
         "build": info.get("CFBundleVersion"),
-        "minimum_os": info.get("MinimumOSVersion"),
+        "minimum_version": info.get("MinimumOSVersion"),
         "platforms": _jsonable(info.get("CFBundleSupportedPlatforms") or []),
         "executable": info.get("CFBundleExecutable"),
         "device_families": _jsonable(info.get("UIDeviceFamily") or []),
@@ -857,10 +890,10 @@ def _derive_conclusions(report: Dict[str, Any]) -> None:
                 "Info.plist version keys",
             )
         )
-    if app.get("minimum_os"):
+    if app.get("minimum_version"):
         conclusions.append(
             _conclusion(
-                "Declared minimum iOS version is %s." % app["minimum_os"],
+                "Declared minimum iOS version is %s." % app["minimum_version"],
                 "observed",
                 "certain",
                 "Info.plist MinimumOSVersion",
@@ -1161,7 +1194,7 @@ def render_html(report: Dict[str, Any]) -> str:
                 ("Display name", app.get("display_name")),
                 ("Version", app.get("version")),
                 ("Build", app.get("build")),
-                ("Minimum iOS", app.get("minimum_os")),
+                ("Minimum iOS", app.get("minimum_version")),
                 ("Executable", app.get("executable")),
                 ("Platforms", ", ".join(app.get("platforms") or [])),
                 ("URL schemes", ", ".join(app.get("url_schemes") or [])),
