@@ -1,12 +1,22 @@
 import SwiftUI
 
-/// Root view: three tabs — Apps, Builds, Settings.
+/// Root view: five mobile-first tabs for Dashboard, Apps, Workspace, Builds, and Settings.
 struct ContentView: View {
     var body: some View {
         TabView {
+            DashboardView()
+                .tabItem {
+                    Label("Dashboard", systemImage: "gauge.with.dots.needle.bottom.50percent")
+                }
+
             AppListView()
                 .tabItem {
                     Label("Apps", systemImage: "square.grid.2x2")
+                }
+
+            WorkspaceView()
+                .tabItem {
+                    Label("Workspace", systemImage: "folder.badge.gearshape")
                 }
 
             BuildsView()
@@ -24,6 +34,14 @@ struct ContentView: View {
 
 #Preview {
     ContentView()
-        .environmentObject(AppListViewModel(catalogService: AppCatalogService()))
+        .environmentObject(
+            AppListViewModel(
+                catalogService: AppCatalogService(),
+                initialApps: AppItem.testFixtures
+            )
+        )
         .environmentObject(BuildsViewModel(buildService: BuildService()))
+        .environmentObject(UploadViewModel())
+        .environmentObject(WorkspaceViewModel())
 }
+

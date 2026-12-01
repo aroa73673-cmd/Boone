@@ -22,6 +22,17 @@
 		7949A6909CAB2649366DC99E /* AppListViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B1D4557EE7AD793DFFBF214 /* AppListViewModelTests.swift */; };
 		05F4F0F610A9CE61E5BE1479 /* AppItemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B4187FD9D117279F401F9E4 /* AppItemTests.swift */; };
 		BE2B346E2F29849BEA9EBBCB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 24093A7E1A7E7CEE95C0843C /* Assets.xcassets */; };
+		D279D5FB6A5113F1DC4CD046 /* BooneAPIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDBAAB5D62FD7C3B90982711 /* BooneAPIModels.swift */; };
+		ED3689CC62C311DEF37BCED4 /* BooneAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C809CB313D9FF3185EF20626 /* BooneAPIClient.swift */; };
+		70F62D8D966A5CB20BE5EC90 /* BooneConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BA271727D4D355F0D91FFB7 /* BooneConfiguration.swift */; };
+		7E63959A8D30B16A70F1B16C /* ChunkedUploadService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF9C7060FCA6B274E82FFD40 /* ChunkedUploadService.swift */; };
+		F85B5AEE33C1EF7D837D4A87 /* WorkspaceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C5E04828610ECE394C54482 /* WorkspaceService.swift */; };
+		7C8BA43C43188E19C29D71B7 /* UploadViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18B8039D9CF6042B98F094A /* UploadViewModel.swift */; };
+		E8E1E73765DCEF7A5F57CF57 /* WorkspaceViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B6EB18E0E36DF82F77C8DC0 /* WorkspaceViewModel.swift */; };
+		361D9EBF82C68A71FDE471A5 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FAC538998EC2CE3010AFE5E /* DashboardView.swift */; };
+		103B5E37216BD8C3C5CFD872 /* UploadManagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5543B6BED0A9997FF5003A8 /* UploadManagerView.swift */; };
+		3F352F6CCAD7BE1D2DB936B1 /* InspectionReportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C1DA1DAF22376DF93C7CB32 /* InspectionReportView.swift */; };
+		25753F71523C30D34E1EA7A8 /* WorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F069BBAC7BA3017A1AEDBB0C /* WorkspaceView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -42,6 +53,17 @@
 		24093A7E1A7E7CEE95C0843C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D1480FB6069EC638488D0FA9 /* BooneApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BooneApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4AF00FFBEEC1E93D03653E61 /* BooneAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BooneAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		CDBAAB5D62FD7C3B90982711 /* BooneAPIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BooneAPIModels.swift; sourceTree = "<group>"; };
+		C809CB313D9FF3185EF20626 /* BooneAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BooneAPIClient.swift; sourceTree = "<group>"; };
+		1BA271727D4D355F0D91FFB7 /* BooneConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BooneConfiguration.swift; sourceTree = "<group>"; };
+		DF9C7060FCA6B274E82FFD40 /* ChunkedUploadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChunkedUploadService.swift; sourceTree = "<group>"; };
+		8C5E04828610ECE394C54482 /* WorkspaceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceService.swift; sourceTree = "<group>"; };
+		A18B8039D9CF6042B98F094A /* UploadViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadViewModel.swift; sourceTree = "<group>"; };
+		4B6EB18E0E36DF82F77C8DC0 /* WorkspaceViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceViewModel.swift; sourceTree = "<group>"; };
+		8FAC538998EC2CE3010AFE5E /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		B5543B6BED0A9997FF5003A8 /* UploadManagerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadManagerView.swift; sourceTree = "<group>"; };
+		9C1DA1DAF22376DF93C7CB32 /* InspectionReportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectionReportView.swift; sourceTree = "<group>"; };
+		F069BBAC7BA3017A1AEDBB0C /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -77,6 +99,7 @@
 			children = (
 				505D108D4AE8C3265C37E585 /* AppItem.swift */,
 				5C5629EEBF7BA6684DB7C0CA /* BuildJob.swift */,
+				CDBAAB5D62FD7C3B90982711 /* BooneAPIModels.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -86,6 +109,10 @@
 			children = (
 				BDC93D779177EF64108B5E54 /* AppCatalogService.swift */,
 				634BE08F1DC098F0F211AC80 /* BuildService.swift */,
+				C809CB313D9FF3185EF20626 /* BooneAPIClient.swift */,
+				1BA271727D4D355F0D91FFB7 /* BooneConfiguration.swift */,
+				DF9C7060FCA6B274E82FFD40 /* ChunkedUploadService.swift */,
+				8C5E04828610ECE394C54482 /* WorkspaceService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -95,6 +122,8 @@
 			children = (
 				A2AB13538EDC2C717609EC4F /* AppListViewModel.swift */,
 				48396504078EF65289800026 /* BuildsViewModel.swift */,
+				A18B8039D9CF6042B98F094A /* UploadViewModel.swift */,
+				4B6EB18E0E36DF82F77C8DC0 /* WorkspaceViewModel.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -107,6 +136,10 @@
 				EC5DFEE892CAE27D24E1317E /* AppDetailView.swift */,
 				4D5AED3FC154E9AD5136B494 /* BuildsView.swift */,
 				F0B78BE1137C35AEFE11A7B2 /* SettingsView.swift */,
+				8FAC538998EC2CE3010AFE5E /* DashboardView.swift */,
+				B5543B6BED0A9997FF5003A8 /* UploadManagerView.swift */,
+				9C1DA1DAF22376DF93C7CB32 /* InspectionReportView.swift */,
+				F069BBAC7BA3017A1AEDBB0C /* WorkspaceView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -240,6 +273,17 @@
 				E10481745AB45E50044B3F6D /* AppDetailView.swift in Sources */,
 				87008385437297E750C31972 /* BuildsView.swift in Sources */,
 				B9D4ADB60D6F0AB2E8F87A1D /* SettingsView.swift in Sources */,
+				D279D5FB6A5113F1DC4CD046 /* BooneAPIModels.swift in Sources */,
+				ED3689CC62C311DEF37BCED4 /* BooneAPIClient.swift in Sources */,
+				70F62D8D966A5CB20BE5EC90 /* BooneConfiguration.swift in Sources */,
+				7E63959A8D30B16A70F1B16C /* ChunkedUploadService.swift in Sources */,
+				F85B5AEE33C1EF7D837D4A87 /* WorkspaceService.swift in Sources */,
+				7C8BA43C43188E19C29D71B7 /* UploadViewModel.swift in Sources */,
+				E8E1E73765DCEF7A5F57CF57 /* WorkspaceViewModel.swift in Sources */,
+				361D9EBF82C68A71FDE471A5 /* DashboardView.swift in Sources */,
+				103B5E37216BD8C3C5CFD872 /* UploadManagerView.swift in Sources */,
+				3F352F6CCAD7BE1D2DB936B1 /* InspectionReportView.swift in Sources */,
+				25753F71523C30D34E1EA7A8 /* WorkspaceView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

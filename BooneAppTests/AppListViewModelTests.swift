@@ -8,12 +8,15 @@ final class AppListViewModelTests: XCTestCase {
         // Use a fresh UserDefaults suite so tests never touch the
         // app's real favourites.
         UserDefaults.standard.removeObject(forKey: "com.boone.app.favouriteAppIDs")
-        return AppListViewModel(catalogService: AppCatalogService())
+        return AppListViewModel(
+            catalogService: AppCatalogService(),
+            initialApps: AppItem.testFixtures
+        )
     }
 
-    func testLoadsSampleApps() {
+    func testLoadsFixtureApps() {
         let viewModel = makeViewModel()
-        XCTAssertEqual(viewModel.apps.count, AppItem.samples.count)
+        XCTAssertEqual(viewModel.apps.count, AppItem.testFixtures.count)
         XCTAssertFalse(viewModel.visibleApps.isEmpty)
     }
 

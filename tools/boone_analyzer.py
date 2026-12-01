@@ -35,6 +35,8 @@ import html as _html
 import json
 import os
 import plistlib
+import re
+import shutil
 import struct
 import sys
 import zipfile
@@ -618,6 +620,18 @@ def analyze_ipa(path: str) -> Dict[str, Any]:
         "schema": REPORT_SCHEMA,
         "tool": {"name": TOOL_NAME, "version": TOOL_VERSION},
         "generated_at": _now(),
+        "package_kind": "ipa",
+        "capabilities": {
+            "source_available": False,
+            "rebuildable": False,
+            "inspect_only": True,
+            "patch_possible": True,
+            "limitations": [
+                "Compiled IPA contains Mach-O binaries without original Swift or Objective-C source code.",
+                "Original source code cannot be reconstructed from a compiled App Store IPA.",
+                "Metadata, Info.plist, and icon/asset patching can produce an unsigned modified IPA that requires re-signing before installation.",
+            ],
+        },
         "file": _file_facts(path),
         "archive": {},
         "app": {},
@@ -683,6 +697,303 @@ def analyze_ipa(path: str) -> Dict[str, Any]:
         _analyse_provisioning(archive, inspection.names, prefix, report)
 
     _derive_conclusions(report)
+    return report
+
+
+def safe_extract_zip(
+    path: str,
+    dest_dir: str,
+    max_total_bytes: Optional[int] = None,
+    reject_high_ratio: bool = True,
+) -> List[str]:
+    """Safely extract a ZIP archive into ``dest_dir``.
+
+    Enforces all ``inspect_archive`` rules, rejects high compression ratio zip
+    bombs, verifies CRCs, tracks actual decompressed byte count during streaming,
+    confirms realpath containment, and sets non-executable ``0o600`` permissions.
+    """
+    limit = MAX_TOTAL_UNCOMPRESSED if max_total_bytes is None else int(max_total_bytes)
+    inspection = inspect_archive(path)
+    if reject_high_ratio and inspection.suspicious_entries:
+        raise UnsafeArchive(
+            "archive refused for extraction: suspicious compression ratio",
+            inspection.suspicious_entries,
+        )
+    if inspection.uncompressed_bytes > limit:
+        raise UnsafeArchive(
+            "archive refused for extraction: uncompressed size %d exceeds %d"
+            % (inspection.uncompressed_bytes, limit),
+            [{"name": "<archive>", "reason": "uncompressed size exceeds extraction limit"}],
+        )
+
+    os.makedirs(dest_dir, mode=0o700, exist_ok=True)
+    real_root = os.path.realpath(dest_dir)
+    extracted: List[str] = []
+    written_total = 0
+
+    with zipfile.ZipFile(path, "r") as archive:
+        for info in archive.infolist():
+            name = info.filename
+            normalised = name.replace("\\", "/").lstrip("/")
+            parts = [p for p in normalised.split("/") if p not in ("", ".")]
+            if not parts or ".." in parts:
+                continue
+            target = os.path.realpath(os.path.join(real_root, *parts))
+            if target != real_root and not target.startswith(real_root + os.sep):
+                raise UnsafeArchive(
+                    "archive extraction escaped destination directory",
+                    [{"name": name, "reason": "path escaped destination"}],
+                )
+            if info.is_dir() or name.endswith("/"):
+                os.makedirs(target, mode=0o700, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+            entry_limit = max(info.file_size * 2 + 4096, 65536)
+            entry_written = 0
+            with archive.open(info, "r") as src, open(target, "wb") as dst:
+                while True:
+                    block = src.read(65536)
+                    if not block:
+                        break
+                    entry_written += len(block)
+                    written_total += len(block)
+                    if entry_written > entry_limit:
+                        raise UnsafeArchive(
+                            "archive member %r decompressed beyond declared header size" % name,
+                            [{"name": name, "reason": "decompressed size exceeded declared header size"}],
+                        )
+                    if written_total > limit:
+                        raise UnsafeArchive(
+                            "archive extraction exceeded %d byte limit" % limit,
+                            [{"name": name, "reason": "total extracted bytes exceeded limit"}],
+                        )
+                    dst.write(block)
+            os.chmod(target, 0o600)
+            extracted.append(os.path.relpath(target, real_root))
+    return extracted
+
+
+def _parse_pbxproj_summary(text: str) -> Dict[str, Any]:
+    bundle_ids = sorted(set(re.findall(r"PRODUCT_BUNDLE_IDENTIFIER\s*=\s*\"?([^\";\n]+)\"?;", text)))
+    versions = sorted(set(re.findall(r"MARKETING_VERSION\s*=\s*\"?([^\";\n]+)\"?;", text)))
+    builds = sorted(set(re.findall(r"CURRENT_PROJECT_VERSION\s*=\s*\"?([^\";\n]+)\"?;", text)))
+    min_ios = sorted(set(re.findall(r"IPHONEOS_DEPLOYMENT_TARGET\s*=\s*\"?([^\";\n]+)\"?;", text)))
+    swift_versions = sorted(set(re.findall(r"SWIFT_VERSION\s*=\s*\"?([^\";\n]+)\"?;", text)))
+    targets = re.findall(
+        r"/\*\s*([^*]+?)\s*\*/\s*=\s*\{\s*isa\s*=\s*PBXNativeTarget;", text
+    )
+    product_names = sorted(set(re.findall(r"PRODUCT_NAME\s*=\s*\"?([^\";\n]+)\"?;", text)))
+    return {
+        "bundle_ids": [b for b in bundle_ids if not b.startswith("$(")],
+        "versions": [v for v in versions if not v.startswith("$(")],
+        "builds": [b for b in builds if not b.startswith("$(")],
+        "min_ios": [m for m in min_ios if not m.startswith("$(")],
+        "swift_versions": swift_versions,
+        "targets": [t.strip() for t in targets],
+        "product_names": product_names,
+    }
+
+
+def analyze_package(path: str) -> Dict[str, Any]:
+    """Analyse an uploaded IPA, Xcode project ZIP, Swift package, or source archive."""
+    if not os.path.isfile(path):
+        raise ArchiveError("no such file: %s" % path)
+
+    report: Dict[str, Any] = {
+        "schema": REPORT_SCHEMA,
+        "tool": {"name": TOOL_NAME, "version": TOOL_VERSION},
+        "generated_at": _now(),
+        "package_kind": "unknown",
+        "capabilities": {
+            "source_available": False,
+            "rebuildable": False,
+            "inspect_only": True,
+            "patch_possible": False,
+            "limitations": [],
+        },
+        "file": _file_facts(path),
+        "archive": {},
+        "app": {},
+        "project": {},
+        "binaries": [],
+        "frameworks": [],
+        "provisioning": None,
+        "observations": [],
+        "conclusions": [],
+        "warnings": [],
+        "errors": [],
+    }
+
+    try:
+        inspection = inspect_archive(path)
+    except UnsafeArchive as exc:
+        report["archive"] = {
+            "safe": False,
+            "unsafe_entries": exc.findings,
+            "limits": {
+                "max_entries": MAX_ENTRIES,
+                "max_total_uncompressed_bytes": MAX_TOTAL_UNCOMPRESSED,
+                "max_compression_ratio": MAX_COMPRESSION_RATIO,
+            },
+        }
+        report["errors"].append(str(exc))
+        report["conclusions"].append(
+            _conclusion("The archive was refused and not analysed.", "observed", "certain", "unsafe archive findings")
+        )
+        return report
+
+    if _bundle_prefix(inspection.names) is not None or path.lower().endswith(".ipa"):
+        return analyze_ipa(path)
+
+    report["archive"] = inspection.as_dict()
+    for entry in inspection.suspicious_entries:
+        report["warnings"].append(
+            "%s: %s (ratio %s:1); read in memory only, never extracted"
+            % (entry["name"], entry["reason"], entry.get("ratio"))
+        )
+
+    names = inspection.names
+    pbxprojs = sorted(n for n in names if n.endswith("project.pbxproj") and "/Pods/" not in n)
+    workspaces = sorted({n.split(".xcworkspace/", 1)[0] + ".xcworkspace" for n in names if ".xcworkspace/" in n and ".xcodeproj/" not in n})
+    schemes = sorted(
+        os.path.basename(n)[:-9]
+        for n in names
+        if n.endswith(".xcscheme")
+    )
+    swift_files = sorted(n for n in names if n.endswith(".swift"))
+    objc_files = sorted(n for n in names if n.endswith((".m", ".mm", ".h")))
+    asset_catalogs = sorted({n.split(".xcassets/", 1)[0] + ".xcassets" for n in names if ".xcassets/" in n})
+    info_plists = sorted(n for n in names if os.path.basename(n) == "Info.plist" and "/Pods/" not in n)
+    package_swift = [n for n in names if os.path.basename(n) == "Package.swift"]
+    podfile = [n for n in names if os.path.basename(n) == "Podfile"]
+    pubspec = [n for n in names if os.path.basename(n) == "pubspec.yaml"]
+    godot_cfg = [n for n in names if os.path.basename(n) == "project.godot"]
+
+    pbx_summary: Dict[str, Any] = {}
+    app_facts: Dict[str, Any] = {}
+    with zipfile.ZipFile(path, "r") as archive:
+        if pbxprojs:
+            try:
+                raw_pbx = _read_member(archive, pbxprojs[0], limit=16 * 1024 * 1024).decode("utf-8", "replace")
+                pbx_summary = _parse_pbxproj_summary(raw_pbx)
+            except ArchiveError as exc:
+                report["warnings"].append(str(exc))
+
+        if info_plists:
+            try:
+                pdata = _read_member(archive, info_plists[0])
+                parsed_plist = _parse_plist(pdata)
+                if isinstance(parsed_plist, dict):
+                    app_facts = _app_facts(parsed_plist, os.path.dirname(info_plists[0]) + "/", report)
+            except ArchiveError as exc:
+                report["warnings"].append(str(exc))
+
+    if pbx_summary:
+        if not app_facts.get("bundle_id") and pbx_summary.get("bundle_ids"):
+            app_facts["bundle_id"] = pbx_summary["bundle_ids"][0]
+        if not app_facts.get("version") and pbx_summary.get("versions"):
+            app_facts["version"] = pbx_summary["versions"][0]
+        if not app_facts.get("build") and pbx_summary.get("builds"):
+            app_facts["build"] = pbx_summary["builds"][0]
+        if not app_facts.get("minimum_version") and pbx_summary.get("min_ios"):
+            app_facts["minimum_version"] = pbx_summary["min_ios"][0]
+        if not app_facts.get("bundle_name") and pbx_summary.get("targets"):
+            app_facts["bundle_name"] = pbx_summary["targets"][0]
+            app_facts.setdefault("display_name", pbx_summary["targets"][0])
+
+    xcodeproj_dirs = sorted({n.split(".xcodeproj/", 1)[0] + ".xcodeproj" for n in names if ".xcodeproj/" in n})
+    dependencies: List[str] = []
+    if package_swift:
+        dependencies.append("Swift Package Manager (Package.swift)")
+    if podfile:
+        dependencies.append("CocoaPods (Podfile)")
+    if pubspec:
+        dependencies.append("Flutter (pubspec.yaml)")
+    if godot_cfg:
+        dependencies.append("Godot (project.godot)")
+
+    has_xcode = bool(pbxprojs or workspaces)
+    has_source = bool(swift_files or objc_files or has_xcode or package_swift)
+
+    if workspaces:
+        kind = "xcode_workspace"
+    elif pbxprojs:
+        kind = "xcode_project"
+    elif pubspec:
+        kind = "flutter_project"
+    elif godot_cfg:
+        kind = "godot_project"
+    elif package_swift:
+        kind = "swift_package"
+    elif has_source:
+        kind = "source_archive"
+    else:
+        kind = "unknown"
+
+    limitations: List[str] = []
+    if has_xcode:
+        if podfile and not workspaces:
+            limitations.append("Podfile detected without .xcworkspace; CocoaPods install may be required before archiving.")
+        limitations.append("Requires a macOS machine with Xcode to compile and export an IPA.")
+    elif package_swift:
+        limitations.append("Swift Package without .xcodeproj; generate/wrap in an iOS app target to produce a runnable IPA.")
+    elif has_source:
+        limitations.append("Source files present without .xcodeproj; wrap in an Xcode project before building.")
+    else:
+        limitations.append("No Xcode project, workspace, Swift package, or Payload/*.app bundle found in this archive.")
+
+    report["package_kind"] = kind
+    report["capabilities"] = {
+        "source_available": has_source,
+        "rebuildable": has_xcode,
+        "inspect_only": not has_source,
+        "patch_possible": has_source,
+        "limitations": limitations,
+    }
+    report["app"] = app_facts
+    report["project"] = {
+        "xcodeprojs": xcodeproj_dirs,
+        "workspaces": workspaces,
+        "schemes": schemes or pbx_summary.get("targets", []),
+        "targets": pbx_summary.get("targets", []),
+        "swift_version": (pbx_summary.get("swift_versions") or [None])[0],
+        "swift_file_count": len(swift_files),
+        "objc_file_count": len(objc_files),
+        "swift_files_sample": swift_files[:40],
+        "asset_catalogs": asset_catalogs,
+        "info_plists": info_plists,
+        "dependencies": dependencies,
+    }
+
+    report["observations"].append(
+        {
+            "fact": "source package inspection",
+            "package_kind": kind,
+            "xcodeprojs": xcodeproj_dirs,
+            "swift_files": len(swift_files),
+            "objc_files": len(objc_files),
+        }
+    )
+    if has_xcode:
+        report["conclusions"].append(
+            _conclusion(
+                "Archive contains an Xcode project (%s) with %d Swift file(s) and can be modified and rebuilt on macOS."
+                % (", ".join(xcodeproj_dirs or workspaces), len(swift_files)),
+                "observed",
+                "certain",
+                "project.pbxproj and source listing",
+            )
+        )
+    else:
+        report["conclusions"].append(
+            _conclusion(
+                "Archive classified as %s; %s"
+                % (kind, "source files available" if has_source else "no buildable iOS project detected"),
+                "observed",
+                "certain",
+                "archive directory structure",
+            )
+        )
     return report
 
 

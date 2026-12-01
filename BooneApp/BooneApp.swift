@@ -1,11 +1,6 @@
 import SwiftUI
 
-/// Boone — the reference app for the Boone iOS build foundation.
-///
-/// The app itself is a small catalogue: it lists the apps this build
-/// system knows about, shows their build jobs, and documents the
-/// system's own settings and limitations in-app. It exists to prove
-/// the pipeline end-to-end and to be copied when a new app is added.
+/// Boone — mobile-controlled iOS development, inspection, modification, and Xcode build platform.
 @main
 struct BooneApp: App {
     @StateObject private var appListViewModel = AppListViewModel(
@@ -14,12 +9,23 @@ struct BooneApp: App {
     @StateObject private var buildsViewModel = BuildsViewModel(
         buildService: BuildService()
     )
+    @StateObject private var uploadViewModel = UploadViewModel()
+    @StateObject private var workspaceViewModel = WorkspaceViewModel()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(appListViewModel)
                 .environmentObject(buildsViewModel)
+                .environmentObject(uploadViewModel)
+                .environmentObject(workspaceViewModel)
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active {
+                        uploadViewModel.prepareForBackground()
+                    }
+                }
         }
     }
+
+    @Environment(\.scenePhase) private var scenePhase
 }

@@ -79,3 +79,28 @@ the repository-wide names remain the fallback (D7).
 | `built app has CFBundleIdentifier …` | an identifier is still overridden | search `PRODUCT_BUNDLE_IDENTIFIER`, `INFOPLIST_KEY_CFBundleIdentifier`, `export_presets.cfg` |
 | `xcodebuild` hung | no timeout | each job has a timeout (validate 40, test 40, build 60 minutes) |
 | Unity lane refuses | disk or credentials | that is the intended experimental gate |
+
+## Control Centre + iPhone path
+
+Deploy the backend with `deploy/boone.service` behind `deploy/nginx-boone.conf`
+or `deploy/Caddyfile`. Configure the iPhone app in **Settings** with the public
+URL and `BOONE_CONTROL_TOKEN` (Keychain). Do not put `GITHUB_TOKEN` in the app.
+
+### Large upload verification
+
+```bash
+BOONE_CONTROL_TOKEN=… python3 scripts/verify-large-upload.py \
+  --base-url https://boone.example.com \
+  --sizes $((350*1024*1024)),$((500*1024*1024))
+```
+
+A size is only “supported” on that host when the script reports
+`sha256_match: true` and `verified: true`.
+
+### Workspace builds
+
+* `backend=github_actions` dispatches `.github/workflows/workspace-build.yml`
+  after staging the project ZIP (draft release or `BOONE_PUBLIC_URL` direct URL).
+* `backend=macos_worker` queues the job for `tools/boone_macos_worker.py` on a
+  real Mac with Xcode.
+* Success requires a stored IPA that passes `scripts/verify-ipa.py`.

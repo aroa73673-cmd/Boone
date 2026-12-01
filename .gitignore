@@ -58,6 +58,7 @@ secrets/
 # Control Centre private state: uploads, reports and generated projects.
 # Never commit an uploaded IPA or a report about one.
 .boone-data/
+.boone-data-*/
 
 # Fetched upstream source. Recreated on demand by scripts/fetch-source.sh;
 # committing it would duplicate someone else's repository and hide the pin.

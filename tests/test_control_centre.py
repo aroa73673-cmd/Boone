@@ -587,6 +587,132 @@ class MaintenanceTests(ControlCentreTestCase):
         self.assertEqual(status, 503)
         self.assertIn("not configured", payload["error"])
 
+    def test_chunked_upload_resume_and_finalize(self) -> None:
+        payload = b"PK\x03\x04" + os.urandom(48 * 1024)
+        digest = hashlib.sha256(payload).hexdigest()
+        chunk_size = 16 * 1024
+        status, created = self.jcall(
+            "POST",
+            "/api/uploads",
+            {
+                "filename": "chunked.bin",
+                "size": len(payload),
+                "chunk_size": chunk_size,
+                "expected_sha256": digest,
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertGreater(created["total_chunks"], 1)
+        upload_id = created["upload_id"]
+
+        # Upload first chunk only, then inspect missing chunks.
+        first = payload[:chunk_size]
+        status, _resp, body = self.call(
+            "PUT",
+            "/api/uploads/%s/chunks/0" % upload_id,
+            first,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-Chunk-SHA256": hashlib.sha256(first).hexdigest(),
+            },
+        )
+        self.assertEqual(status, 200, body[:200])
+        status, mid = self.jcall("GET", "/api/uploads/" + upload_id)
+        self.assertEqual(status, 200)
+        self.assertEqual(mid["received_chunks"], [0])
+        self.assertIn(1, mid["missing_chunks"])
+
+        # Duplicate first chunk is accepted.
+        status, _resp, body = self.call(
+            "PUT",
+            "/api/uploads/%s/chunks/0" % upload_id,
+            first,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-Chunk-SHA256": hashlib.sha256(first).hexdigest(),
+            },
+        )
+        self.assertEqual(status, 200, body[:200])
+
+        # Bad checksum rejected.
+        bad = payload[chunk_size : 2 * chunk_size]
+        status, _resp, body = self.call(
+            "PUT",
+            "/api/uploads/%s/chunks/1" % upload_id,
+            bad,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-Chunk-SHA256": "0" * 64,
+            },
+        )
+        self.assertEqual(status, 400, body[:200])
+
+        # Finish remaining chunks and finalize.
+        total = created["total_chunks"]
+        for index in range(1, total):
+            start = index * chunk_size
+            piece = payload[start : start + chunk_size]
+            status, _resp, body = self.call(
+                "PUT",
+                "/api/uploads/%s/chunks/%d" % (upload_id, index),
+                piece,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "X-Chunk-SHA256": hashlib.sha256(piece).hexdigest(),
+                },
+            )
+            self.assertEqual(status, 200, body[:200])
+
+        status, final = self.jcall(
+            "POST",
+            "/api/uploads/%s/finalize" % upload_id,
+            {"expected_sha256": digest},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(final["state"], "complete")
+        self.assertTrue(final["verified"])
+        self.assertEqual(final["sha256"], digest)
+        self.assertEqual(final["size_bytes"], len(payload))
+
+    def test_workspace_import_and_config_update(self) -> None:
+        # Reconstruct a tiny project, then import is via upload of a zip is heavier;
+        # exercise create-from-spec + config update instead.
+        status, project = self.jcall(
+            "POST",
+            "/api/workspace/projects",
+            {
+                "app_name": "CC Workspace",
+                "bundle_id": "com.boone.ccworkspace",
+                "minimum_ios": "17.0",
+                "screens": [{"name": "HomeView", "title": "Home"}],
+            },
+        )
+        self.assertEqual(status, 201, project)
+        project_id = project["project_id"]
+        self.assertTrue(project.get("capabilities", {}).get("rebuildable"))
+
+        status, files = self.jcall("GET", "/api/workspace/projects/%s/files" % project_id)
+        self.assertEqual(status, 200)
+        self.assertGreater(len(files.get("files") or []), 0)
+
+        status, updated = self.jcall(
+            "POST",
+            "/api/workspace/projects/%s/config" % project_id,
+            {
+                "display_name": "CC Workspace Renamed",
+                "version": "1.2.3",
+                "build_number": "42",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(updated["display_name"], "CC Workspace Renamed")
+        self.assertEqual(updated["version"], "1.2.3")
+        self.assertEqual(updated["build_number"], "42")
+
+        status, deleted = self.jcall("DELETE", "/api/workspace/projects/" + project_id)
+        self.assertEqual(status, 200)
+        self.assertTrue(deleted["deleted"])
+
 
 class DownloadAuthTests(ControlCentreTestCase):
     def test_browser_downloads_authenticate_with_the_session_cookie(self) -> None:

@@ -1,0 +1,18 @@
+# Caddy reverse-proxy configuration for Boone Control Centre
+# Automatic HTTPS + unbuffered streaming for large iOS/Xcode uploads (2 GiB+)
+
+boone.example.com {
+    request_body {
+        max_size 2560MB
+    }
+
+    reverse_proxy 127.0.0.1:8787 {
+        flush_interval -1
+        transport http {
+            dial_timeout 30s
+            response_header_timeout 600s
+            read_timeout 600s
+            write_timeout 600s
+        }
+    }
+}

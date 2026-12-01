@@ -17,14 +17,14 @@
 <nav id="tabs">
   <button class="tab active" data-tab="dashboard">Dashboard</button>
   <button class="tab" data-tab="upload">Upload</button>
-  <button class="tab" data-tab="analyzer">Analyzer</button>
+  <button class="tab" data-tab="analyzer">Inspector</button>
   <button class="tab" data-tab="metadata">Metadata</button>
   <button class="tab" data-tab="binary">Binary</button>
-  <button class="tab" data-tab="entitlements">Entitlements</button>
+  <button class="tab" data-tab="entitlements">Signing</button>
   <button class="tab" data-tab="workspace">Workspace</button>
   <button class="tab" data-tab="generator">Generator</button>
   <button class="tab" data-tab="build">Cloud Build</button>
-  <button class="tab" data-tab="logs">Logs</button>
+  <button class="tab" data-tab="logs">Build Logs</button>
   <button class="tab" data-tab="artifacts">Artifacts</button>
   <button class="tab" data-tab="settings">Settings</button>
 </nav>
@@ -44,39 +44,50 @@
     </div>
     <div class="card">
       <h2>Latest report</h2>
-      <div id="latest-report"><p class="hint">No report yet. Upload an IPA first.</p></div>
+      <div id="latest-report"><p class="hint">No report yet. Upload an IPA or project ZIP first.</p></div>
     </div>
   </section>
 
   <!-- 2. Upload -->
   <section id="tab-upload">
     <div class="card">
-      <h2>Upload an IPA</h2>
-      <p class="hint">Private storage. The file is deleted automatically when its lifetime ends, and it is never served as a public URL.</p>
+      <h2>Upload IPA or Project ZIP</h2>
+      <p class="hint">Chunked, resumable streaming upload. Files never enter RAM all at once and are stored privately outside the Git repository.</p>
       <div class="file-wrap file-drop">
-        <strong id="file-label">Choose an IPA</strong>
-        <span>Tap to pick a file (up to 500 MiB)</span>
+        <strong id="file-label">Choose an IPA or project ZIP</strong>
+        <span id="file-limit-hint">Tap to pick a file (configurable up to 2 GiB+)</span>
         <input type="file" id="file-input" accept=".ipa,.zip,application/octet-stream">
       </div>
       <label for="upload-ttl">Keep for (hours)</label>
-      <input id="upload-ttl" type="number" min="1" max="168" value="24">
-      <button id="btn-upload" disabled>Upload</button>
+      <input id="upload-ttl" type="number" min="1" max="720" value="24">
+      <div class="row">
+        <button id="btn-upload" disabled>Start / Resume Upload</button>
+        <button class="secondary" id="btn-pause-upload" disabled>Pause</button>
+      </div>
       <progress id="upload-progress" value="0" max="100" hidden></progress>
       <div id="upload-detail" class="hint"></div>
     </div>
     <div class="card">
       <h2>Uploaded file</h2>
       <dl class="kv" id="upload-kv"><dt>Upload</dt><dd>none</dd></dl>
-      <button id="btn-analyze" disabled>Analyze this IPA</button>
+      <div class="row">
+        <button id="btn-analyze" disabled>Inspect Package</button>
+        <button class="secondary" id="btn-import-workspace" disabled>Open in Workspace</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Active &amp; Recent Uploads</h2>
+      <button class="secondary" id="btn-refresh-uploads">Refresh uploads</button>
+      <div id="uploads-list"><p class="hint">No uploads loaded.</p></div>
     </div>
   </section>
 
-  <!-- 3. Analyzer -->
+  <!-- 3. Inspector -->
   <section id="tab-analyzer">
     <div class="card">
-      <h2>Analysis</h2>
-      <p class="hint">Run the analyzer on the uploaded file. Reports are private and stored server-side.</p>
-      <button id="btn-run-analysis" disabled>Run analysis</button>
+      <h2>Package &amp; IPA Inspection</h2>
+      <p class="hint">Inspects IPAs, ZIPs, Xcode projects, Swift sources, and capabilities safely without executing binaries.</p>
+      <button id="btn-run-analysis" disabled>Run inspection</button>
       <div id="analysis-summary"></div>
     </div>
     <div class="card">
@@ -112,10 +123,15 @@
     </div>
   </section>
 
-  <!-- 6. Entitlements and provisioning -->
+  <!-- 6. Entitlements, provisioning, and signing -->
   <section id="tab-entitlements">
     <div class="card">
-      <h2>Provisioning profile</h2>
+      <h2>Signing readiness</h2>
+      <dl class="kv" id="signing-kv"><dt>Status</dt><dd>checking…</dd></dl>
+      <button class="secondary" id="btn-refresh-signing">Check signing secrets</button>
+    </div>
+    <div class="card">
+      <h2>Provisioning profile (uploaded IPA)</h2>
       <dl class="kv" id="profile-kv"><dt>Profile</dt><dd>No report yet.</dd></dl>
     </div>
     <div class="card">
@@ -124,20 +140,56 @@
     </div>
   </section>
 
-  <!-- 7. Reconstruction workspace -->
+  <!-- 7. Modification & AI Workspace -->
   <section id="tab-workspace">
     <div class="card">
-      <h2>Reconstruction workspace</h2>
-      <p class="hint">Generates a <em>new</em> SwiftUI project from the report's metadata. The original source code is not recovered.</p>
-      <button id="btn-reconstruct" disabled>Generate project from report</button>
-      <div id="reconstruct-result"></div>
+      <h2>Project Workspace</h2>
+      <p class="hint">Isolated editable copy of your project with reversible snapshots and audit trail. Original uploads are preserved read-only.</p>
+      <button class="secondary" id="btn-refresh-ws">Refresh workspace projects</button>
+      <div id="ws-projects-list"><p class="hint">No workspace projects yet.</p></div>
+    </div>
+    <div class="card" id="ws-editor-card" hidden>
+      <h2 id="ws-active-title">Workspace Editor</h2>
+      <dl class="kv" id="ws-meta-kv"></dl>
+      <label for="ws-display-name">Display name</label>
+      <input id="ws-display-name">
+      <label for="ws-bundle-id">Bundle identifier</label>
+      <input id="ws-bundle-id">
+      <div class="row">
+        <div>
+          <label for="ws-version">Version</label>
+          <input id="ws-version">
+        </div>
+        <div>
+          <label for="ws-build-number">Build #</label>
+          <input id="ws-build-number">
+        </div>
+      </div>
+      <label for="ws-min-ios">Minimum iOS</label>
+      <input id="ws-min-ios">
+      <div class="row">
+        <button id="btn-ws-save-config">Save config</button>
+        <button class="secondary" id="btn-ws-snapshot">Create snapshot</button>
+      </div>
+      <div id="ws-snapshots-list"></div>
+    </div>
+    <div class="card" id="ws-files-card" hidden>
+      <h2>Source &amp; Resource Files</h2>
+      <select id="ws-file-select"></select>
+      <label for="ws-file-content">File contents</label>
+      <textarea id="ws-file-content"></textarea>
+      <button id="btn-ws-save-file">Save file change</button>
     </div>
     <div class="card">
-      <h2>AI workspace</h2>
-      <p class="hint">Explains the report. Uses the configured provider; the default is deterministic and offline.</p>
-      <label for="ai-question">Question</label>
-      <textarea id="ai-question">Summarise this app for a developer.</textarea>
-      <button id="btn-ai" disabled>Explain</button>
+      <h2>AI Assistant</h2>
+      <p class="hint">Inspects the project, proposes diffs (never applied without approval), explains reports, and diagnoses build logs.</p>
+      <label for="ai-question">Goal or question</label>
+      <textarea id="ai-question">Inspect project readiness or summarise this app.</textarea>
+      <div class="row">
+        <button id="btn-ai-propose" disabled>AI Propose Edits</button>
+        <button class="secondary" id="btn-ai" disabled>Explain Report</button>
+      </div>
+      <div id="ai-proposal-box"></div>
       <pre id="ai-answer" hidden></pre>
       <div class="sub" id="ai-provider"></div>
     </div>
@@ -147,17 +199,20 @@
   <section id="tab-generator">
     <div class="card">
       <h2>Project generator</h2>
-      <p class="hint">Write a spec, generate a compilable SwiftUI project, download it as a zip.</p>
+      <p class="hint">Write a spec, generate a compilable SwiftUI project into your workspace or download it as a zip.</p>
       <label for="spec-app">App name</label>
       <input id="spec-app" value="GeneratedApp">
       <label for="spec-bundle">Bundle identifier</label>
       <input id="spec-bundle" value="com.example.generated">
       <label for="spec-ios">Minimum iOS</label>
-      <input id="spec-ios" value="16.0">
+      <input id="spec-ios" value="17.0">
       <label for="spec-screens">Screens (one per line, Name: Title)</label>
       <textarea id="spec-screens">Home: Home
 Settings: Settings</textarea>
-      <button id="btn-generate">Generate project</button>
+      <div class="row">
+        <button id="btn-generate">Generate ZIP</button>
+        <button class="secondary" id="btn-generate-ws">Generate in Workspace</button>
+      </div>
       <div id="generate-result"></div>
     </div>
   </section>
@@ -165,17 +220,32 @@ Settings: Settings</textarea>
   <!-- 9. Cloud Xcode build -->
   <section id="tab-build">
     <div class="card">
-      <h2>GitHub Actions</h2>
-      <p class="hint">Requires a GitHub token with <code>actions:write</code> configured on the server. Without one the panel reports that it is unavailable — it does not pretend.</p>
-      <label for="build-app">App slug</label>
+      <h2>macOS Xcode Build</h2>
+      <p class="hint">Builds run on a real macOS machine with Xcode 26 (GitHub Actions runner or standalone macOS worker).</p>
+      <label for="build-target-type">Target type</label>
+      <select id="build-target-type">
+        <option value="registry">Registered app (apps/registry.json)</option>
+        <option value="workspace">Active workspace project</option>
+      </select>
+      <label for="build-app">App slug (for registry builds)</label>
       <input id="build-app" value="boone">
+      <label for="build-backend">macOS build backend</label>
+      <select id="build-backend">
+        <option value="github_actions">GitHub Actions (macOS 26)</option>
+        <option value="macos_worker">Standalone macOS Worker</option>
+      </select>
       <label for="build-lane">Lane</label>
       <select id="build-lane">
-        <option value="build">build</option>
+        <option value="build">build (full)</option>
         <option value="test-only">test-only</option>
         <option value="package-only">package-only</option>
       </select>
-      <button id="btn-dispatch" disabled>Dispatch build</button>
+      <label for="build-signing">Signing mode</label>
+      <select id="build-signing">
+        <option value="unsigned">Unsigned IPA (no Apple secrets needed)</option>
+        <option value="signed">Signed IPA (requires signing secrets)</option>
+      </select>
+      <button id="btn-dispatch">Start Real macOS Build</button>
       <div id="dispatch-result"></div>
     </div>
   </section>
@@ -183,9 +253,15 @@ Settings: Settings</textarea>
   <!-- 10. Build logs -->
   <section id="tab-logs">
     <div class="card">
-      <h2>Recent runs</h2>
-      <button class="secondary" id="btn-refresh-runs">Refresh</button>
-      <div id="runs-list"><p class="hint">No runs loaded.</p></div>
+      <h2>Build Jobs &amp; Logs</h2>
+      <button class="secondary" id="btn-refresh-runs">Refresh builds</button>
+      <div id="runs-list"><p class="hint">No builds loaded.</p></div>
+    </div>
+    <div class="card" id="build-log-card" hidden>
+      <h2>Build Log</h2>
+      <pre id="build-log-pre"></pre>
+      <button class="secondary" id="btn-diagnose-log">AI Diagnose Failure</button>
+      <pre id="build-log-diag" hidden></pre>
     </div>
   </section>
 
@@ -193,8 +269,8 @@ Settings: Settings</textarea>
   <section id="tab-artifacts">
     <div class="card">
       <h2>Artifacts</h2>
-      <p class="hint">Artifacts are attached to Actions runs. Open a run to download its IPA.</p>
-      <div id="artifacts-list"><p class="hint">Refresh runs in the Logs tab first.</p></div>
+      <p class="hint">Verified IPAs and provenance produced by completed macOS Xcode builds.</p>
+      <div id="artifacts-list"><p class="hint">Refresh builds in the Build Logs tab first.</p></div>
     </div>
   </section>
 
@@ -226,9 +302,9 @@ Settings: Settings</textarea>
     <div class="card">
       <h2>Security</h2>
       <ul class="list">
-        <li>Uploaded IPAs are private and expire automatically.</li>
+        <li>Uploaded IPAs and projects are private and expire automatically.</li>
         <li>No certificate, profile or API key is stored in this repository.</li>
-        <li>The analyzer never decrypts FairPlay content and never bypasses code signing.</li>
+        <li>Unsigned IPAs cannot install directly on stock iOS until re-signed.</li>
       </ul>
     </div>
   </section>

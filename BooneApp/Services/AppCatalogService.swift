@@ -1,33 +1,48 @@
 import Foundation
 
-/// Loads the catalogue of apps this build system knows about.
-///
-/// Today the catalogue is the sample set in `AppItem.samples` — the
-/// reference app ships with it so the UI is useful on first launch.
-/// The seam is deliberate: replace `loadApps()` with a loader that
-/// reads `apps/registry.json` (bundled, or fetched from the repo) and
-/// nothing else in the app changes. Favourites are persisted locally
-/// in `UserDefaults` so they survive restarts.
-final class AppCatalogService {
+/// Loads the real catalogue of registered apps from `/api/catalog` and
+/// persists favourites locally in `UserDefaults`.
+final class AppCatalogService: Sendable {
+    private let api: BooneAPIClient
     private let favouritesKey = "com.boone.app.favouriteAppIDs"
 
-    /// All apps, with persisted favourites applied.
-    ///
-    /// On the very first launch there is no stored set, so the samples'
-    /// own favourites are used and immediately persisted — after that,
-    /// the stored set is the truth, including an empty set (the user
-    /// removed every favourite).
-    func loadApps() -> [AppItem] {
-        if UserDefaults.standard.object(forKey: favouritesKey) == nil {
-            let defaults = Set(AppItem.samples.filter(\.isFavourite).map(\.id))
-            saveFavouriteIDs(defaults)
-            return AppItem.samples
-        }
+    init(api: BooneAPIClient = BooneAPIClient()) {
+        self.api = api
+    }
+
+    func fetchApps() async throws -> [AppItem] {
+        let catalog = try await api.request(CatalogResponse.self, path: "/api/catalog")
         let favourites = favouriteIDs()
-        return AppItem.samples.map { app in
-            var app = app
-            app.isFavourite = favourites.contains(app.id)
-            return app
+        return catalog.apps.map { entry in
+            let id = AppItem.stableID(for: entry.slug)
+            let category: AppItem.Category = entry.slug.contains("game") || entry.slug.contains("arcade")
+                ? .game
+                : (entry.slug == "boone" ? .reference : .utility)
+            return AppItem(
+                id: id,
+                slug: entry.slug,
+                name: entry.name,
+                bundleID: entry.bundleId,
+                shortDescription: "\(entry.buildType.uppercased()) · \(entry.sourceMode) source · scheme \(entry.scheme)",
+                category: category,
+                status: entry.status,
+                buildType: entry.buildType,
+                scheme: entry.scheme,
+                runner: entry.runner,
+                sourceMode: entry.sourceMode,
+                isFavourite: favourites.contains(id),
+                lastBuildStatus: .neverBuilt,
+                lastBuildDate: nil
+            )
+        }
+    }
+
+    func applyFavourites(to items: [AppItem]) -> [AppItem] {
+        let favourites = favouriteIDs()
+        return items.map { item in
+            var copy = item
+            copy.isFavourite = favourites.contains(item.id)
+            return copy
         }
     }
 
@@ -40,8 +55,6 @@ final class AppCatalogService {
         }
         saveFavouriteIDs(ids)
     }
-
-    // MARK: - Persistence (private)
 
     private func favouriteIDs() -> Set<UUID> {
         guard let stored = UserDefaults.standard.array(forKey: favouritesKey) as? [String] else {

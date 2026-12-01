@@ -18,32 +18,41 @@ plain files served by the same process.
 | Section | Route | Real action |
 | --- | --- | --- |
 | Dashboard | `GET /api/health`, `GET /api/stats`, `POST /api/sweep` | live version, storage usage, delete expired uploads |
-| IPA Upload | `POST /api/uploads`, `PUT /api/uploads/{id}` | allocates a slot, streams the body, verifies SHA-256 |
+| IPA / Project Upload | `POST /api/uploads`, `PUT /api/uploads/{id}`, `PUT …/chunks/{n}`, `POST …/finalize` | allocates a slot, streams or chunks the body, verifies SHA-256 |
 | IPA Analyzer | `POST /api/uploads/{id}/analyze` | runs the analyzer, stores the report |
 | Application Metadata | (report) | renders `report.app` |
 | Binary Inspector | (report) | renders `report.binaries` and architectures |
 | Entitlements & Provisioning | (report) | renders keys and profile facts |
+| Editable Workspace | `/api/workspace/projects…` | import upload, edit files/config/assets, snapshots, IPA patch |
+| AI Assistant | `/api/ai/propose`, `/api/ai/apply`, `/api/ai/diagnose` | inspect, propose, apply approved edits, diagnose logs |
 | Reconstruction Workspace | `POST /api/reconstruct` | generates a project from the report |
 | SwiftUI Project Generator | `POST /api/reconstruct` | generates from a user spec |
-| Cloud Xcode Build | `POST /api/builds` | dispatches `ios-build.yml` through the GitHub API |
-| Build Logs | `GET /api/builds` | lists real runs and conclusions |
-| Artifact Downloads | (runs) | links the run's artifact download URLs |
-| Settings | `GET/POST /api/settings` | persists provider and retention choices |
+| Cloud Xcode Build | `POST /api/builds` | dispatches `ios-build.yml` / `workspace-build.yml` or queues `macos_worker` |
+| Build Logs | `GET /api/builds/{id}/logs` | real job logs |
+| Artifact Downloads | `GET /api/builds/{id}/artifacts/{name}` | streams verified IPA/provenance from private storage |
+| Settings / Signing | `GET/POST /api/settings`, `GET /api/signing` | provider/retention + signing readiness |
 
 If GitHub is not configured, `/api/builds` returns `github_configured: false`
-and the UI says so. It does not show a fake run.
+and the UI says so. It does not show a fake run. Registry builds that need
+GitHub return HTTP 503 instead of inventing success.
+
+The iPhone SwiftUI app talks to the same routes through `BooneAPIClient` /
+`ChunkedUploadService` / `BuildService` / `WorkspaceService`.
 
 ## Upload flow
 
-1. `POST /api/uploads` with `{filename, size, ttl_hours}` returns a random
-   128-bit `upload_id` and a one-shot URL. The ID is generated server-side; a
+1. `POST /api/uploads` with `{filename, size, ttl_hours, chunk_size?, expected_sha256?}`
+   returns a random 128-bit `upload_id`. The ID is generated server-side; a
    client cannot choose it.
-2. The browser `PUT`s the raw bytes to that URL with `X-Expected-SHA256`.
-   Progress comes from `XMLHttpRequest.upload.onprogress`.
-3. The server streams to a `.part` file with a byte cap, hashes while writing,
-   compares the digest, `fsync`s and atomically renames. A mismatch deletes the
-   partial file and returns `400`.
-4. `POST /api/uploads/{id}/analyze` runs the analyzer on the stored blob only
+2. **Small / single-stream:** `PUT` the raw bytes with `X-Expected-SHA256`.
+3. **Large / resumable (iPhone default):** `PUT` each chunk to
+   `/api/uploads/{id}/chunks/{n}` with `X-Chunk-SHA256`, then
+   `POST /api/uploads/{id}/finalize` with the whole-file digest. Interrupted
+   transfers resume by reading `received_chunks` and skipping completed indexes.
+4. The server streams with a byte cap, hashes while writing, `fsync`s, and
+   atomically publishes. A mismatch deletes the partial publish target and
+   returns `400`. Incomplete uploads never report `verified: true`.
+5. `POST /api/uploads/{id}/analyze` runs the analyzer on the stored blob only
    after it is complete.
 
 ## Security
@@ -74,9 +83,14 @@ and the UI says so. It does not show a fake run.
 | `BOONE_PORT` | `8787` | port |
 | `BOONE_DATA_DIR` | `.boone-data` | private uploads/reports/projects |
 | `BOONE_CONTROL_TOKEN` | unset | bearer token; strongly recommended |
-| `BOONE_MAX_BYTES` | `524288000` | per-upload limit (500 MiB) |
+| `BOONE_MAX_BYTES` | `2147483648` | per-upload limit (2 GiB default) |
+| `BOONE_MAX_TOTAL_BYTES` | `0` | optional total quota across uploads (`0` = unlimited) |
+| `BOONE_MIN_FREE_BYTES` | `134217728` | refuse new uploads when free disk would fall below this |
 | `BOONE_TTL_HOURS` | `24` | upload lifetime |
-| `GITHUB_TOKEN` | unset | enables build dispatch and run listing |
+| `BOONE_WORKER_TOKEN` | unset | bearer for macOS worker claim/bundle/artifact routes |
+| `BOONE_PUBLIC_URL` | unset | public base URL for direct_url workspace transport |
+| `BOONE_TRANSFER_SECRET` | unset | encrypts draft-release workspace bundles |
+| `GITHUB_TOKEN` | unset | enables build dispatch and run listing (server-side only) |
 | `GITHUB_REPOSITORY` | unset | `owner/repo` |
 | `BOONE_AI_PROVIDER` | `local` | `local`, `ollama` or `openai` |
 

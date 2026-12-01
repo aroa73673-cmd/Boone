@@ -1,9 +1,6 @@
 import Foundation
 
-/// State for the Apps tab: search, sort, favourites and selection.
-///
-/// All data loading goes through `AppCatalogService`; this view model
-/// owns only presentation state, which is what the unit tests cover.
+/// State for the Apps / Library tab: real backend catalog, search, sort, favourites.
 @MainActor
 final class AppListViewModel: ObservableObject {
     enum SortOrder: String, CaseIterable {
@@ -21,6 +18,8 @@ final class AppListViewModel: ObservableObject {
     }
 
     @Published private(set) var apps: [AppItem] = []
+    @Published private(set) var isLoading: Bool = false
+    @Published var errorMessage: String?
     @Published var searchText: String = ""
     @Published var sortOrder: SortOrder = .name
     @Published var showFavouritesOnly: Bool = false
@@ -28,12 +27,11 @@ final class AppListViewModel: ObservableObject {
 
     private let catalogService: AppCatalogService
 
-    init(catalogService: AppCatalogService) {
+    init(catalogService: AppCatalogService, initialApps: [AppItem] = []) {
         self.catalogService = catalogService
-        self.apps = catalogService.loadApps()
+        self.apps = catalogService.applyFavourites(to: initialApps)
     }
 
-    /// Apps after search, favourites filter and sort are applied.
     var visibleApps: [AppItem] {
         var result = apps
 
@@ -47,6 +45,7 @@ final class AppListViewModel: ObservableObject {
                 $0.name.localizedCaseInsensitiveContains(query)
                     || $0.bundleID.localizedCaseInsensitiveContains(query)
                     || $0.shortDescription.localizedCaseInsensitiveContains(query)
+                    || $0.slug.localizedCaseInsensitiveContains(query)
             }
         }
 
@@ -82,7 +81,14 @@ final class AppListViewModel: ObservableObject {
         catalogService.setFavourite(apps[index], isFavourite: apps[index].isFavourite)
     }
 
-    func reload() {
-        apps = catalogService.loadApps()
+    func reload() async {
+        isLoading = true
+        errorMessage = nil
+        do {
+            apps = try await catalogService.fetchApps()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
     }
 }

@@ -222,49 +222,50 @@ Enforced by the scripts, not just documented:
 ## Project layout
 
 ```
-BooneApp/                    SwiftUI reference app (MVVM)
+BooneApp/                    SwiftUI iPhone control app (MVVM, real API client)
 BooneAppTests/               XCTest unit tests
 BooneApp.xcodeproj/          Xcode project (iOS 17+, Swift 6)
 apps/
-  registry.json              single source of truth for every app
+  registry.json              single source of truth for every registered app
   boone/                     the reference app's patches/ and notes
-    patches/                 numbered modifications (001-*.patch)
-    src/                     fetched upstream source (git-ignored)
-    SOURCE.md                generated: licence, URL, resolved commit
+tools/
+  boone_control_centre.py    authenticated HTTP API + web UI
+  boone_storage.py           chunked/resumable private uploads (default 2 GiB)
+  boone_workspace.py         editable workspaces, snapshots, IPA patching
+  boone_builds.py            real build jobs (GitHub Actions / macOS worker)
+  boone_macos_worker.py      claims builds on a Mac with Xcode
+  boone_analyzer.py          IPA/ZIP/Xcode inspection
+  boone_ai.py                AI inspect / propose / apply / diagnose
 .github/workflows/
-  ios-build.yml              validate → fetch → patch → archive → IPA
+  ios-build.yml              registry validate → fetch → patch → archive → IPA
+  workspace-build.yml        uploaded/modified workspace → Xcode → IPA
   fetch-source.yml           licence-gated pin update, as a pull request
 scripts/
   validate.sh                repository checks (no secrets, no Xcode)
-  select-xcode.sh            newest Xcode 26.x, or a loud failure
-  fetch-source.sh            public-only fetch, licence gate, commit pinning
-  apply-patches.sh           ordered patches, stop on first failure
-  build-ipa.sh               archive + export (unsigned or signed)
-  setup-signing.sh           temporary keychain + .p12 + profile
-  add-app.sh                 register an app without editing YAML
-config/
-  ExportOptions-unsigned.plist   template (unsigned path uses a Payload zip)
-  ExportOptions-signed.plist     template (placeholders only)
+  build-workspace.sh         macOS Xcode build for uploaded workspaces
+  verify-large-upload.py     live 350/500 MiB+ chunked upload proof
+  verify-ipa.py              IPA structure / Mach-O checks
+deploy/                      systemd + nginx/Caddy templates for large uploads
 docs/
-  ARCHITECTURE.md            design decisions and why
-  ADD-NEW-APP.md             adding an app, step by step
-  PATCHES.md                 patch format, order, review, removal
+  STORAGE.md                 upload limits, chunking, proxy requirements
+  CONTROL-CENTRE.md          API surface and auth
+  OPERATIONS.md              runbooks
   SIGNING.md                 signing, step by step
-  VALIDATION.md              what is checked, and what is not
 RESEARCH.md                  sources for the platform claims
 ```
 
-## The reference app
+## The iPhone app
 
-`BooneApp` is a real SwiftUI app, not a hello-world:
+`BooneApp` is a real SwiftUI control surface for the Boone backend:
 
-- **Apps** — a catalogue with search, sorting, favourites persisted in
-  `UserDefaults`, and a detail screen per app.
-- **Builds** — build jobs with status, durations and a refresh action.
-- **Settings** — build configuration, signing status and the system's
-  limitations, shown in-app.
+- **Dashboard** — backend health, storage, signing readiness, upload entry.
+- **Apps** — live `/api/catalog` with search, sorting, favourites.
+- **Workspace** — import uploads, edit source/config/assets, AI proposals, start builds.
+- **Builds** — real jobs, logs, cancel, artifact download with local SHA-256 verify.
+- **Settings** — server URL + Keychain control token, unsigned/signed defaults.
 
-MVVM throughout: views load nothing, view models own state, services own data.
+MVVM throughout: views load nothing, view models own state, services own HTTP.
+There are no production sample jobs or simulated build progress paths.
 Unit tests cover the models and view models. It exists to prove the pipeline
 end to end and to be copied.
 
@@ -319,7 +320,7 @@ is whatever its upstream licence says, which `fetch-source.sh` records in
 ```bash
 ./scripts/preflight.sh                 # is this machine ready?
 python3 scripts/resolve-app.py boone    # what would be built, and on which runner
-./scripts/run-tests.sh                  # 80 stdlib tests
+./scripts/run-tests.sh                  # Python test suite (stdlib only)
 ./scripts/validate.sh                   # repository validation
 ```
 

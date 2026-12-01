@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Detail screen for one app: identity, last build, and what the
-/// build system can and cannot do with it.
+/// Detail screen for one registered app with a real backend build action.
 struct AppDetailView: View {
+    @EnvironmentObject private var buildsVM: BuildsViewModel
     let app: AppItem
+    @State private var requestSigned = false
 
     var body: some View {
         List {
@@ -12,24 +13,55 @@ struct AppDetailView: View {
                 LabeledContent("Bundle ID", value: app.bundleID)
                 LabeledContent("Category", value: app.category.displayName)
                 LabeledContent("Slug", value: app.slug)
+                LabeledContent("Status", value: app.status)
+                LabeledContent("Scheme", value: app.scheme.isEmpty ? "—" : app.scheme)
+                LabeledContent("Source", value: app.sourceMode)
+                LabeledContent("Runner", value: app.runner)
             }
 
             Section("Description") {
                 Text(app.shortDescription)
             }
 
-            Section("Last build") {
+            Section("Last known local status") {
                 LabeledContent("Status", value: app.lastBuildStatus.displayName)
                 if let date = app.lastBuildDate {
                     LabeledContent("Date", value: date.formatted(date: .abbreviated, time: .shortened))
                 } else {
-                    Text("This app has never been built by the system yet.")
+                    Text("Open Builds for live job history from the Boone backend.")
                         .foregroundStyle(.secondary)
                 }
             }
 
+            Section("Build") {
+                Toggle("Request signed IPA", isOn: $requestSigned)
+                Button {
+                    Task {
+                        _ = await buildsVM.startRegistryBuild(
+                            appSlug: app.slug,
+                            signed: requestSigned
+                        )
+                    }
+                } label: {
+                    if buildsVM.isStartingBuild {
+                        ProgressView()
+                    } else {
+                        Label("Start Real Build", systemImage: "hammer.fill")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(buildsVM.isStartingBuild || app.status != "active")
+
+                if let error = buildsVM.errorMessage {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                Text("This starts a real backend job (GitHub Actions macOS runner or claimed Mac worker). Success requires a verified IPA artifact.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("How this app is built") {
-                Text("This app is built from its source code on a GitHub Actions macOS runner (Xcode 26, iOS 26 SDK). The unsigned IPA is exported by default; a signed IPA is produced only when the signing secrets are configured in the repository.")
+                Text("Registered apps are built from their source configuration on a macOS/Xcode worker. The unsigned IPA is the default; a signed IPA is produced only when Apple signing secrets are configured.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -41,6 +73,7 @@ struct AppDetailView: View {
 
 #Preview {
     NavigationStack {
-        AppDetailView(app: AppItem.samples[0])
+        AppDetailView(app: AppItem.testFixtures[0])
+            .environmentObject(BuildsViewModel(buildService: BuildService()))
     }
 }

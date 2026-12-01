@@ -42,6 +42,29 @@ struct AppListView: View {
             .navigationDestination(for: AppItem.self) { app in
                 AppDetailView(app: app)
             }
+            .overlay {
+                if viewModel.isLoading {
+                    ProgressView("Loading catalog…")
+                }
+            }
+            .refreshable {
+                await viewModel.reload()
+            }
+            .task {
+                if viewModel.apps.isEmpty {
+                    await viewModel.reload()
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let error = viewModel.errorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding()
+                        .frame(maxWidth: .infinity)
+                        .background(.ultraThinMaterial)
+                }
+            }
         }
     }
 }
@@ -104,7 +127,7 @@ struct BuildStatusBadge: View {
         case .succeeded: return .green
         case .failed: return .red
         case .running, .queued: return .orange
-        case .skipped: return .gray
+        case .cancelled, .skipped: return .gray
         case .neverBuilt: return .secondary
         }
     }
@@ -112,5 +135,5 @@ struct BuildStatusBadge: View {
 
 #Preview {
     AppListView()
-        .environmentObject(AppListViewModel(catalogService: AppCatalogService()))
+        .environmentObject(AppListViewModel(catalogService: AppCatalogService(), initialApps: AppItem.testFixtures))
 }
