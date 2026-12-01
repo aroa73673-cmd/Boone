@@ -81,6 +81,19 @@ def main(argv):
         print("::error::%s" % error)
         return 1
 
+    # The repository variable MACOS_RUNNER moves the macOS jobs onto the other
+    # supported image (macos-26-intel) when GitHub cannot allocate the arm64
+    # pool. It only changes the label; everything else comes from the app.
+    runner_override = os.environ.get("MACOS_RUNNER", "").strip()
+    if runner_override:
+        if runner_override not in registry_lib.ALLOWED_RUNNERS:
+            print(
+                "::error::MACOS_RUNNER=%s is not a supported runner. Choose one of: %s"
+                % (runner_override, ", ".join(registry_lib.ALLOWED_RUNNERS))
+            )
+            return 1
+        view = dict(view, runner=runner_override)
+
     pairs = [
         ("app_slug", view["slug"]),
         ("name", view["name"]),

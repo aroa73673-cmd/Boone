@@ -165,6 +165,29 @@ class ResolveCliTests(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_macos_runner_variable_overrides_the_registry_label(self):
+        # When arm64 capacity is unavailable, the documented MACOS_RUNNER
+        # variable must reach the preflight output that the macOS jobs use.
+        handle, path = tempfile.mkstemp()
+        os.close(handle)
+        try:
+            result = run_cli(
+                "boone",
+                env={"GITHUB_OUTPUT": path, "MACOS_RUNNER": "macos-26-intel"},
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with open(path, encoding="utf-8") as source:
+                written = source.read()
+            self.assertIn("runner=macos-26-intel", written)
+            self.assertNotIn("runner=macos-26\n", written)
+        finally:
+            os.unlink(path)
+
+    def test_unsupported_macos_runner_override_is_refused(self):
+        result = run_cli("boone", env={"MACOS_RUNNER": "macos-26-large"})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("not a supported runner", result.stdout)
+
     def test_list_prints_slugs(self):
         result = run_cli("--list")
         self.assertEqual(result.returncode, 0)
