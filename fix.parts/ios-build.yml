@@ -1,0 +1,538 @@
+# iOS Build — validate, test, then archive one registered app into an IPA.
+#
+#   validate   Repository checks + a simulator build. No secrets, so it is safe
+#              for pull requests from forks. Runs on every push and PR.
+#   test       Unit tests on one simulator, in its own job so that a slow
+#              simulator boot cannot consume the validation job's time.
+#   package    Fetch the pinned source, apply patches, archive, export:
+#                - unsigned IPA by default (Payload zip of the .app)
+#                - signed IPA only when explicitly requested AND all five
+#                  signing secrets exist
+#              Runs on push to main and manual dispatch, never on a PR.
+#
+# Reuse: `workflow_call` exposes the same graph to another workflow. Inputs are
+# identical to the dispatch inputs below; `secrets: inherit` on the caller is
+# what makes the signed path work from a reusable call.
+#
+# Lanes: `lane` selects how much of the pipeline runs. build (default) does
+# everything; test-only stops after the unit tests and produces no IPA;
+# package-only skips the simulator build and the test job.
+#
+# Runner: macos-26 (standard GitHub-hosted, Apple Silicon). Standard runners
+# are free and unlimited on public repositories. Do not use macos-26-large or
+# -xlarge: those are charged even on public repositories.
+#
+# Capacity fallback: GitHub's macOS arm64 pool sometimes cannot allocate a
+# machine and cancels the job after ~15 minutes with no step run. The optional
+# repository variable MACOS_RUNNER switches the label without editing this
+# file; unset, it is macos-26. The only supported alternative is
+# macos-26-intel (same macOS 26 image, same Xcode 26.x, also free).
+#
+# Xcode: the newest installed Xcode 26.x, chosen by scripts/select-xcode.sh.
+# The exact version is printed in every log. There is no fallback to another
+# major version on purpose.
+
+name: iOS Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'App slug from apps/registry.json'
+        required: false
+        default: 'boone'
+        type: string
+      lane:
+        description: 'build (full) | test-only (compile + tests, no IPA) | package-only (no simulator build, no tests)'
+        required: false
+        default: 'build'
+        type: choice
+        options:
+          - build
+          - test-only
+          - package-only
+      build_unsigned:
+        description: 'Export an unsigned IPA'
+        required: false
+        default: true
+        type: boolean
+      build_signed:
+        description: 'Export a signed IPA (requires all signing secrets)'
+        required: false
+        default: false
+        type: boolean
+      export_method:
+        description: 'Signed export method'
+        required: false
+        default: 'ad-hoc'
+        type: choice
+        options:
+          - ad-hoc
+          - development
+          - app-store-connect
+      retention_days:
+        description: 'Artifact retention in days (1-90)'
+        required: false
+        default: '30'
+        type: string
+      publish_release:
+        description: 'Publish a GitHub Release with the IPA and its provenance'
+        required: false
+        default: false
+        type: boolean
+
+  # Reusable entry point. A caller workflow gets the identical graph; it does
+  # not re-declare jobs, runners or steps. `type: choice` is not allowed here,
+  # so lane and export_method are validated strings rather than menus.
+  workflow_call:
+    inputs:
+      app:
+        description: 'App slug from apps/registry.json'
+        required: false
+        default: 'boone'
+        type: string
+      lane:
+        description: 'build | test-only | package-only'
+        required: false
+        default: 'build'
+        type: string
+      build_unsigned:
+        required: false
+        default: true
+        type: boolean
+      build_signed:
+        required: false
+        default: false
+        type: boolean
+      export_method:
+        description: 'ad-hoc | development | app-store-connect'
+        required: false
+        default: 'ad-hoc'
+        type: string
+      retention_days:
+        description: 'Artifact retention in days (1-90)'
+        required: false
+        default: '30'
+        type: string
+      publish_release:
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      CERT_P12_BASE64:
+        required: false
+      CERT_PASSWORD:
+        required: false
+      PROVISIONING_PROFILE_BASE64:
+        required: false
+      TEAM_ID:
+        required: false
+      BUNDLE_ID:
+        required: false
+      PROFILE_NAME:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  XCODE_MAJOR: '26'
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Resolves the app once, on a cheap Linux runner, before any macOS minute is
+  # spent. Its outputs drive every other job: the runner label, the project,
+  # the scheme, the bundle ids and the artifact name all come from the registry
+  # rather than from YAML, so registering an app never means editing the graph.
+  preflight:
+    name: Resolve app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      app:           ${{ steps.r.outputs.app_slug }}
+      runner:        ${{ steps.r.outputs.runner }}
+      build_type:    ${{ steps.r.outputs.build_type }}
+      project:       ${{ steps.r.outputs.project }}
+      workspace:     ${{ steps.r.outputs.workspace }}
+      scheme:        ${{ steps.r.outputs.scheme }}
+      configuration: ${{ steps.r.outputs.configuration }}
+      bundle_id:     ${{ steps.r.outputs.bundle_id }}
+      ipa_name:      ${{ steps.r.outputs.ipa_name }}
+      engine:        ${{ steps.r.outputs.engine_version }}
+      secret_set:    ${{ steps.r.outputs.secret_set }}
+      source_mode:   ${{ steps.r.outputs.source_mode }}
+      xcode_major:   ${{ steps.r.outputs.xcode_major }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
+
+      - name: Make scripts executable
+        run: chmod +x scripts/*.sh
+
+      - name: Resolve the registered app
+        id: r
+        env:
+          APP_INPUT: ${{ inputs.app }}
+        run: |
+          # An empty input means "the registry's default_app". An unknown slug,
+          # a non-active app, or a build type this system cannot build exits 1
+          # with ::error:: and the list of registered apps.
+          python3 scripts/resolve-app.py "${APP_INPUT:-}"
+
+      - name: Preflight
+        run: ./scripts/preflight.sh --app "${{ steps.r.outputs.app_slug }}" --skip-tests
+
+      - name: Repository tests
+        run: ./scripts/run-tests.sh
+  # ---------------------------------------------------------------------------
+  validate:
+    name: Validate (repository + simulator build)
+    runs-on: ${{ needs.preflight.outputs.runner }}
+    needs: preflight
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
+
+      - name: Make scripts executable
+        # The execute bit on scripts/select-xcode.sh is not stored in the
+        # repository (it is committed as 100644). Setting it here keeps both
+        # `./scripts/...` and validate.sh's `-x` check independent of that.
+        run: chmod +x scripts/*.sh
+
+      - name: Report the runner
+        run: |
+          echo "Runner image: ${ImageOS:-unknown}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Select Xcode 26
+        run: ./scripts/select-xcode.sh "${XCODE_MAJOR}"
+
+      - name: Validate repository
+        run: ./scripts/validate.sh
+
+      - name: Fetch source (remote apps only)
+        if: needs.preflight.outputs.source_mode == 'remote'
+        run: ./scripts/fetch-source.sh --app "${{ needs.preflight.outputs.app }}"
+
+      - name: Apply patches
+        run: ./scripts/apply-patches.sh --app "${{ needs.preflight.outputs.app }}"
+
+      - name: Rewrite and check the bundle identifier
+        # Fetched apps ship with the upstream identifier. This rewrites it in the
+        # project before any xcodebuild runs, and the archive is verified after.
+        run: ./scripts/rewrite-bundle-id.sh --app "${{ needs.preflight.outputs.app }}"
+
+      - name: Build for simulator
+        # package-only goes straight to the archive; nothing here is skipped
+        # by accident, only by an explicit lane choice.
+        if: inputs.lane != 'package-only'
+        env:
+          PROJECT_PATH: ${{ needs.preflight.outputs.project }}
+          SCHEME_NAME: ${{ needs.preflight.outputs.scheme }}
+        run: |
+          # 'generic/platform=iOS Simulator' builds without booting a device,
+          # which keeps this job short. The tests run in their own job.
+          xcodebuild build \
+            -project "${PROJECT_PATH}" \
+            -scheme "${SCHEME_NAME}" \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO
+
+  # ---------------------------------------------------------------------------
+  test:
+    name: Unit tests
+    runs-on: ${{ needs.preflight.outputs.runner }}
+    timeout-minutes: 40
+    needs: [preflight, validate]
+    # package-only exists to skip everything except the archive and export.
+    if: inputs.lane != 'package-only'
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
+
+      - name: Make scripts executable
+        # The execute bit on scripts/select-xcode.sh is not stored in the
+        # repository (it is committed as 100644). Setting it here keeps both
+        # `./scripts/...` and validate.sh's `-x` check independent of that.
+        run: chmod +x scripts/*.sh
+
+      - name: Select Xcode 26
+        run: ./scripts/select-xcode.sh "${XCODE_MAJOR}"
+
+      - name: Fetch source (remote apps only)
+        # A fetch failure must fail the job. Swallowing it here previously let a
+        # stale/failed checkout reach the test step and produce a confusing
+        # compile error instead of the real cause.
+        if: needs.preflight.outputs.source_mode == 'remote'
+        run: ./scripts/fetch-source.sh --app "${{ needs.preflight.outputs.app }}"
+
+      - name: Apply patches
+        run: ./scripts/apply-patches.sh --app "${{ needs.preflight.outputs.app }}"
+
+      - name: Start the simulator
+        id: sim
+        run: |
+          # `simctl boot` returns as soon as the boot is requested; the device
+          # keeps booting while the next step compiles.
+          UDID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; r=[k for k in sorted(d, reverse=True) if "iOS" in k]; print(next((x["udid"] for k in r for x in d[k] if x["name"].startswith("iPhone")), ""))')"
+          if [ -z "${UDID}" ]; then
+            echo "::error::No available iOS simulator iPhone found on this runner."
+            exit 1
+          fi
+          echo "Simulator: ${UDID}"
+          xcrun simctl boot "${UDID}" 2>/dev/null || true
+          echo "udid=${UDID}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run unit tests
+        env:
+          PROJECT_PATH: ${{ needs.preflight.outputs.project }}
+          SCHEME_NAME: ${{ needs.preflight.outputs.scheme }}
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          [ -n "${UDID}" ] || { echo "::error::No simulator was selected."; exit 1; }
+          xcrun simctl bootstatus "${UDID}" -b
+          echo "Simulator booted."
+          xcodebuild test \
+            -project "${PROJECT_PATH}" \
+            -scheme "${SCHEME_NAME}" \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${UDID}" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO
+
+  # ---------------------------------------------------------------------------
+  package:
+    name: Package
+    # Renamed from `build-ipa` for the spec's job graph (preflight → validate →
+    # test → package). The steps are unchanged; log readers who know the old
+    # name should read this job.
+    runs-on: ${{ needs.preflight.outputs.runner }}
+    timeout-minutes: 60
+    # Packaging never starts before the unit tests pass. The package-only lane
+    # is the one case where `test` is skipped, and that is accepted explicitly.
+    needs: [preflight, validate, test]
+    # Never on a pull request: PRs (especially from forks) must not reach
+    # signing material, and must not publish artefacts.
+    # test-only stops after the tests, so no IPA is produced by design.
+    if: github.event_name != 'pull_request' && inputs.lane != 'test-only' && !cancelled() && needs.preflight.result == 'success' && needs.validate.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped')
+    env:
+      CONFIGURATION: Release
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
+
+      - name: Make scripts executable
+        # The execute bit on scripts/select-xcode.sh is not stored in the
+        # repository (it is committed as 100644). Setting it here keeps both
+        # `./scripts/...` and validate.sh's `-x` check independent of that.
+        run: chmod +x scripts/*.sh
+
+      - name: Select Xcode 26
+        run: ./scripts/select-xcode.sh "${XCODE_MAJOR}"
+
+      - name: Validate repository
+        run: ./scripts/validate.sh
+
+      - name: Fetch pinned source (remote apps only)
+        if: needs.preflight.outputs.source_mode == 'remote'
+        run: ./scripts/fetch-source.sh --app "${{ needs.preflight.outputs.app }}"
+
+      - name: Apply patches
+        run: ./scripts/apply-patches.sh --app "${{ needs.preflight.outputs.app }}"
+
+      - name: Record the start time
+        id: started
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
+
+      - name: Rewrite and check the bundle identifier
+        # Fetched apps ship with the upstream identifier. This rewrites it in the
+        # project before any xcodebuild runs, and the archive is verified after.
+        run: ./scripts/rewrite-bundle-id.sh --app "${{ needs.preflight.outputs.app }}"
+
+      - name: Check signing secrets
+        id: signing
+        # Names only are printed — never values. Missing material is a notice
+        # for an unsigned build and a failure for a requested signed build.
+        env:
+          CERT_P12_BASE64: ${{ secrets.CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+          BUNDLE_ID: ${{ secrets.BUNDLE_ID }}
+          SECRET_SET: ${{ needs.preflight.outputs.secret_set }}
+        run: ./scripts/check-signing-secrets.sh --secret-set "${SECRET_SET}"
+
+      - name: Decide what to build
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_UNSIGNED: ${{ inputs.build_unsigned }}
+          INPUT_SIGNED: ${{ inputs.build_signed }}
+          INPUT_METHOD: ${{ inputs.export_method }}
+          SIGNING_AVAILABLE: ${{ steps.signing.outputs.available }}
+        run: |
+          # Booleans are handled in the shell, not with an inputs/default
+          # expression: an explicit `false` must stay false.
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            WANT_UNSIGNED="${INPUT_UNSIGNED:-true}"
+            WANT_SIGNED="${INPUT_SIGNED:-false}"
+            EXPORT_METHOD="${INPUT_METHOD:-ad-hoc}"
+          else
+            WANT_UNSIGNED="true"
+            WANT_SIGNED="false"
+            EXPORT_METHOD="ad-hoc"
+          fi
+
+          if [ "${WANT_SIGNED}" = "true" ] && [ "${SIGNING_AVAILABLE}" != "true" ]; then
+            echo "::error::build_signed was requested but signing secrets are missing. Set all five secrets (docs/SIGNING.md) or run with build_signed=false."
+            exit 1
+          fi
+          if [ "${WANT_UNSIGNED}" != "true" ] && [ "${WANT_SIGNED}" != "true" ]; then
+            echo "::error::Nothing to build: build_unsigned and build_signed are both false."
+            exit 1
+          fi
+
+          {
+            echo "unsigned=${WANT_UNSIGNED}"
+            echo "signed=${WANT_SIGNED}"
+            echo "export_method=${EXPORT_METHOD}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Plan: unsigned=${WANT_UNSIGNED}, signed=${WANT_SIGNED}, export_method=${EXPORT_METHOD}"
+
+      - name: Install signing material (signed builds only)
+        if: steps.plan.outputs.signed == 'true'
+        run: ./scripts/setup-signing.sh
+        env:
+          CERT_P12_BASE64: ${{ secrets.CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+          PROFILE_NAME: ${{ secrets.PROFILE_NAME }}
+          SECRET_SET: ${{ needs.preflight.outputs.secret_set }}
+
+      - name: Archive and export unsigned IPA
+        if: steps.plan.outputs.unsigned == 'true'
+        run: ./scripts/build-ipa.sh --unsigned --app "${{ needs.preflight.outputs.app }}"
+
+      - name: Archive and export signed IPA
+        if: steps.plan.outputs.signed == 'true'
+        env:
+          # KEYCHAIN_PATH and PROFILE_NAME arrive through GITHUB_ENV from
+          # setup-signing.sh. Do not re-declare them here: the `env` context is
+          # evaluated before that step runs and would pass empty strings.
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+          BUNDLE_ID: ${{ needs.preflight.outputs.bundle_id }}
+        run: |
+          ./scripts/build-ipa.sh --signed \
+            --app "${{ needs.preflight.outputs.app }}" \
+            --export-method "${{ steps.plan.outputs.export_method }}"
+
+      - name: Verify the archived bundle identifier
+        # The shipped product, not the project, is what a profile must match.
+        run: ./scripts/rewrite-bundle-id.sh --app "${{ needs.preflight.outputs.app }}" --verify "build/${{ needs.preflight.outputs.scheme }}.xcarchive"
+
+      - name: Verify the unsigned IPA really exists
+        if: steps.plan.outputs.unsigned == 'true'
+        env:
+          IPA_NAME: ${{ needs.preflight.outputs.ipa_name }}
+        run: |
+          IPA="build/${IPA_NAME}"
+          if [ ! -s "${IPA}" ]; then
+            echo "::error::Expected ${IPA} but no such file was produced."
+            exit 1
+          fi
+          # The same verifier the packaging script and provenance use: ZIP,
+          # Payload/<App>.app, Info.plist, and a genuine arm64 Mach-O executable.
+          python3 scripts/verify-ipa.py "${IPA}"
+          ls -lh "${IPA}"
+          {
+            echo "| artifact | size (bytes) |"
+            echo "| --- | --- |"
+            echo "| ${IPA_NAME} | $(wc -c < "${IPA}" | tr -d ' ') |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Write provenance
+        # No IPA means no manifest: this step fails rather than describing a
+        # build that produced nothing.
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          RUN_STARTED_AT: ${{ steps.started.outputs.at }}
+          RUNNER_LABEL: ${{ needs.preflight.outputs.runner }}
+        run: |
+          IPA="$(find build -maxdepth 2 -name '*.ipa' -print -quit)"
+          if [ -z "${IPA}" ]; then
+            echo "::error::No IPA found in build/; provenance requires one."
+            exit 1
+          fi
+          ./scripts/write-provenance.sh --app "${{ needs.preflight.outputs.app }}" --ipa "${IPA}"
+
+      - name: Upload provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: provenance-${{ needs.preflight.outputs.app }}
+          path: build/provenance
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days || 30 }}
+
+      - name: Upload unsigned IPA
+        if: steps.plan.outputs.unsigned == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.preflight.outputs.ipa_name }}
+          path: build/${{ needs.preflight.outputs.ipa_name }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days || 30 }}
+
+      - name: Upload signed IPA
+        if: steps.plan.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.preflight.outputs.scheme }}-signed.ipa
+          path: build/export/*.ipa
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days || 30 }}
+  # ---------------------------------------------------------------------------
+  # The only job with write access. Off by default: a release is permanent
+  # distribution, so it happens only when a human ticks publish_release.
+  release:
+    name: Publish release
+    needs: [preflight, package]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.preflight.outputs.ipa_name }}
+          path: dist
+
+      - name: Download the provenance
+        uses: actions/download-artifact@v4
+        with:
+          name: provenance-${{ needs.preflight.outputs.app }}
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP: ${{ needs.preflight.outputs.app }}
+          RUN_NUMBER: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="build/${APP}/${RUN_NUMBER}"
+          gh release create "${TAG}" dist/* \
+            --repo "${REPO}" \
+            --title "${APP} build ${RUN_NUMBER}" \
+            --notes-file dist/provenance.md

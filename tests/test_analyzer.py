@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
@@ -330,6 +331,39 @@ class CommandLineTests(AnalyzerTestCase):
         self.assertEqual(code, 3)
         self.assertIn("REFUSED", err)
         self.assertIn("../escape.txt", err)
+
+    def test_analyzing_an_unsafe_archive_also_exits_3(self) -> None:
+        # analyze_ipa() turns UnsafeArchive into a report, so the CLI used to
+        # print the refusal and still exit 0.
+        path = os.path.join(self.dir, "evil-report.ipa")
+        fx.write_zip(path, [("../escape.txt", b"x")])
+        code, _out, err = self.run_cli(path)
+        self.assertEqual(code, 3, err)
+        self.assertIn("REFUSED", err)
+
+    def test_exit_code_1_when_the_written_report_contains_errors(self) -> None:
+        path = os.path.join(self.dir, "noinfo.ipa")
+        fx.write_zip(path, [("Payload/Demo.app/Demo", fx.macho())])
+        code, out, _err = self.run_cli(path)
+        self.assertEqual(code, 1)
+        self.assertIn("Info.plist not found", out)
+
+    def test_unsafe_metadata_is_refused_before_the_crc_scan(self) -> None:
+        # A traversal entry whose stored payload has a broken CRC used to be
+        # reported as a corrupt archive after inspect_archive scanned the whole
+        # archive with testzip(). The safety refusal must win without the scan.
+        path = os.path.join(self.dir, "traversal-corrupt.ipa")
+        fx.write_zip(path, [("../escape.txt", b"AAAA")], compression=zipfile.ZIP_STORED)
+        with open(path, "rb") as handle:
+            data = bytearray(handle.read())
+        offset = data.find(b"AAAA")
+        self.assertNotEqual(offset, -1)
+        data[offset] ^= 0xFF
+        with open(path, "wb") as handle:
+            handle.write(data)
+        with self.assertRaises(analyzer.UnsafeArchive) as caught:
+            analyzer.inspect_archive(path)
+        self.assertTrue(any("escape.txt" in f["name"] for f in caught.exception.findings))
 
 
 if __name__ == "__main__":

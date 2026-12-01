@@ -36,6 +36,40 @@ class VerifyIPATests(unittest.TestCase):
         self.assertIn(f"bytes: {self.ipa.stat().st_size}", result.stdout)
         self.assertIn(hashlib.sha256(self.ipa.read_bytes()).hexdigest(), result.stdout)
 
+    def test_rejects_an_executable_that_is_not_a_macho_image(self):
+        for payload in (b"#!/bin/sh\necho not an app\n", b"MZ" + b"\x00" * 64):
+            with self.subTest(payload=payload[:8]):
+                fx.write_zip(str(self.ipa), [
+                    (APP + "Info.plist", fx.info_plist()),
+                    (fx.special_member(APP + "Demo", stat.S_IFREG | 0o755), payload),
+                ])
+                result = self.run_verifier()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("not a Mach-O image", result.stderr)
+
+    def test_rejects_an_intel_only_executable(self):
+        fx.write_zip(str(self.ipa), [
+            (APP + "Info.plist", fx.info_plist()),
+            (fx.special_member(APP + "Demo", stat.S_IFREG | 0o755),
+             fx.macho(cputype=fx.CPU_X86_64, subtype=fx.SUBTYPE_X86_64)),
+        ])
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("not an arm64 Mach-O", result.stderr)
+
+    def test_accepts_a_universal_binary_with_an_arm64_slice(self):
+        fx.write_zip(str(self.ipa), [
+            (APP + "Info.plist", fx.info_plist()),
+            (fx.special_member(APP + "Demo", stat.S_IFREG | 0o755), fx.fat_macho([
+                (fx.CPU_X86_64, fx.SUBTYPE_X86_64,
+                 fx.macho(cputype=fx.CPU_X86_64, subtype=fx.SUBTYPE_X86_64)),
+                (fx.CPU_ARM64, fx.SUBTYPE_ARM64, fx.macho()),
+            ])),
+        ])
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("executable: Demo", result.stdout)
+
     def test_rejects_directory_only_and_incomplete_app(self):
         for entry, content in ((APP, b""), (APP + "Info.plist", fx.info_plist())):
             with self.subTest(entry=entry):

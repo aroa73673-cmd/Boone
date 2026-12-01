@@ -10,7 +10,10 @@ python3 tools/boone_analyzer.py App.ipa --html report.html  # shareable report
 python3 tools/boone_analyzer.py App.ipa --check-only        # exit code only
 ```
 
-Exit codes: `0` analysed, `2` not a readable IPA, `3` archive refused as unsafe.
+Exit codes: `0` analysed with no errors, `1` analysed but the report records
+errors (for example a missing `Info.plist`), `2` not a readable IPA, `3` archive
+refused as unsafe. An unsafe archive is refused from its metadata before the
+CRC scan runs.
 
 ## What it reads
 

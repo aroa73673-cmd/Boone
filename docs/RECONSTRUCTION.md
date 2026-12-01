@@ -54,7 +54,17 @@ checks that:
 * every `.swift` file the project file references still exists on disk;
 * braces balance in the project file and in every Swift file;
 * no generated file contains a `TODO`;
-* `Info.plist` parses as a plist and carries the bundle id.
+* `Info.plist` parses as a plist, carries `CFBundleIdentifier` as
+  `$(PRODUCT_BUNDLE_IDENTIFIER)`, and `project.pbxproj` sets a non-empty,
+  well-formed `PRODUCT_BUNDLE_IDENTIFIER`;
+* the shared scheme exists, parses as XML, and references the app target;
+* no two generated paths collide case-insensitively (macOS treats `Foo.swift`
+  and `foo.swift` as one file).
+
+Text from a spec or an untrusted report is escaped before it is written: a
+display name, screen title or item containing a newline, quote or backslash
+becomes an escaped Swift string literal (and a JSON-quoted YAML scalar), so it
+cannot break out of the literal or the project file.
 
 Problems are returned as a list of human-readable strings; an empty list means
 the project is structurally valid. **Structurally valid is not the same as
