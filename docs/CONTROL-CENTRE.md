@@ -56,6 +56,10 @@ and the UI says so. It does not show a fake run.
 * **Auth.** When `BOONE_CONTROL_TOKEN` is set, every `/api` route except
   `/api/health` requires `Authorization: Bearer …`, compared in constant time.
   The token is stored in the browser's `localStorage` only — never in the repo.
+  A successful bearer request also sets an `HttpOnly`, `SameSite=Strict` session
+  cookie (`Path=/api`). It exists because a report or project download opened
+  with `window.open()` cannot send an `Authorization` header; only `GET`/`HEAD`
+  accept the cookie, so it can never authorise a mutation.
 * **Headers.** `X-Content-Type-Options: nosniff`, `Referrer-Policy:
   no-referrer`, `Cache-Control: no-store`, and a CSP that allows only same-origin
   scripts and styles.
@@ -85,5 +89,6 @@ built-in server is not hardened for the open internet.
 `tests/test_control_centre.py` starts the real server on an ephemeral port and
 drives health → create → upload (with digest) → analyze → JSON report → HTML
 report → reconstruct → zip download → AI explain → delete, plus a 401 without
-the token, a 400 on digest mismatch, a 413/400 on oversize, and a 422 for a
-traversal archive. It never leaks a path or listens on a public interface.
+the token, a 400 on digest mismatch, a 413/400 on oversize, a 422 for a
+traversal archive, a 400 for a truncated body, and the cookie-based browser
+download path. It never leaks a path or listens on a public interface.

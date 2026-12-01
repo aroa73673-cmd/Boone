@@ -5,9 +5,11 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import plistlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
@@ -165,6 +167,85 @@ class ReconstructTests(unittest.TestCase):
             handle.write("{")
         problems = reconstruct.validate_project(self.out)
         self.assertTrue(any("brace" in p.lower() for p in problems))
+
+    def test_validation_detects_a_missing_bundle_identifier(self) -> None:
+        self._generate()
+        info = os.path.join(self.out, "FieldNotes", "Info.plist")
+        data = plistlib.loads(_read(info, "rb"))
+        del data["CFBundleIdentifier"]
+        with open(info, "wb") as handle:
+            handle.write(plistlib.dumps(data))
+        problems = reconstruct.validate_project(self.out)
+        self.assertTrue(any("CFBundleIdentifier" in p for p in problems), problems)
+
+    def test_validation_detects_an_empty_build_setting_bundle_identifier(self) -> None:
+        self._generate()
+        pbx = os.path.join(self.out, "FieldNotes.xcodeproj", "project.pbxproj")
+        text = _read(pbx).replace(
+            "PRODUCT_BUNDLE_IDENTIFIER = com.example.fieldnotes;",
+            "PRODUCT_BUNDLE_IDENTIFIER = ;",
+            1,
+        )
+        with open(pbx, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        problems = reconstruct.validate_project(self.out)
+        self.assertTrue(any("invalid bundle identifier" in p for p in problems), problems)
+
+    def test_validation_detects_a_missing_shared_scheme(self) -> None:
+        self._generate()
+        scheme = os.path.join(
+            self.out, "FieldNotes.xcodeproj", "xcshareddata", "xcschemes", "FieldNotes.xcscheme"
+        )
+        os.remove(scheme)
+        problems = reconstruct.validate_project(self.out)
+        self.assertTrue(any("shared scheme" in p for p in problems), problems)
+
+    def test_validation_detects_case_insensitive_filename_collisions(self) -> None:
+        # HomeScreen.swift and homescreen.swift are one file on macOS; the
+        # second silently overwrites the first. They cannot both exist on a
+        # case-insensitive test runner, so the directory listing is simulated.
+        self._generate()
+        listing = [
+            (self.out, ["FieldNotes"], []),
+            (
+                os.path.join(self.out, "FieldNotes"),
+                ["Screens"],
+                ["App.swift", "HomeScreen.swift", "homescreen.swift"],
+            ),
+        ]
+        with mock.patch.object(reconstruct.os, "walk", return_value=listing):
+            problems = reconstruct._case_collisions(self.out)
+        self.assertTrue(any("filename collision" in p for p in problems), problems)
+
+    def test_multiline_values_are_escaped_not_serialized_raw(self) -> None:
+        spec = dict(
+            SPEC,
+            display_name="Line one\nLine two",
+            screens=[{
+                "name": "Home",
+                "title": 'Title "quoted" \\ slash\nsecond line',
+                "summary": "Summary\nline",
+                "items": ["Item\nline"],
+            }],
+        )
+        reconstruct.generate(reconstruct.spec_from_dict(spec), self.out)
+        swift = _read(os.path.join(self.out, "FieldNotes", "Screens", "HomeScreen.swift"))
+        self.assertIn(
+            'navigationTitle("Title \\"quoted\\" \\\\ slash\\nsecond line")', swift
+        )
+        self.assertIn('Label("Item\\nline"', swift)
+        yaml = _read(os.path.join(self.out, "project.yml"))
+        self.assertIn('CFBundleDisplayName: "Line one\\nLine two"', yaml)
+        self.assertEqual(reconstruct.validate_project(self.out), [])
+
+    def test_spec_rejects_screen_names_that_collide_on_disk(self) -> None:
+        for screens in (
+            [{"name": "Home"}, {"name": "home"}],
+            [{"name": "Home"}, {"name": "Home!"}],
+        ):
+            with self.subTest(screens=screens):
+                with self.assertRaises(ValueError):
+                    reconstruct.spec_from_dict(dict(SPEC, screens=screens))
 
     def test_cli_generates_and_validates(self) -> None:
         spec_path = os.path.join(self._tmp.name, "spec.json")

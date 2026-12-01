@@ -327,6 +327,17 @@ def inspect_archive(path: str) -> ArchiveInspection:
                     }
                 )
 
+            # Refuse a hostile archive from its metadata before the CRC scan.
+            # testzip() reads every member in full; running it first let a
+            # traversal entry with a corrupt payload report as an unrelated
+            # "corrupt archive" after a pointless whole-archive scan.
+            if inspection.unsafe_entries:
+                raise UnsafeArchive(
+                    "archive refused: %d safety finding(s)" % len(inspection.unsafe_entries),
+                    inspection.unsafe_entries,
+                )
+
+            # Only an archive that passed the safety checks is worth a CRC scan.
             # A CRC/truncation failure surfaces here as BadZipFile.
             bad = archive.testzip()
             if bad is not None:
@@ -336,11 +347,6 @@ def inspect_archive(path: str) -> ArchiveInspection:
     except (EOFError, OSError) as exc:
         raise ArchiveError("unreadable archive: %s" % exc) from exc
 
-    if inspection.unsafe_entries:
-        raise UnsafeArchive(
-            "archive refused: %d safety finding(s)" % len(inspection.unsafe_entries),
-            inspection.unsafe_entries,
-        )
     return inspection
 
 
@@ -1294,6 +1300,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print("error: %s" % error)
         if not args.json_path and not args.html_path and not args.quiet:
             print(render_json(report))
+        # A written report can still describe a failed analysis (no Info.plist,
+        # no Payload bundle, unreadable binary). Exiting 0 for that told CI and
+        # callers the run had succeeded when it had not.
+        if report.get("archive", {}).get("safe") is False:
+            print("REFUSED: archive failed the safety checks", file=sys.stderr)
+            for finding in report["archive"].get("unsafe_entries", []):
+                print(
+                    "  - %s: %s" % (finding.get("name"), finding.get("reason")),
+                    file=sys.stderr,
+                )
+            return 3
+        if report.get("errors"):
+            return 1
         return 0
     except UnsafeArchive as exc:
         print("REFUSED: %s" % exc, file=sys.stderr)

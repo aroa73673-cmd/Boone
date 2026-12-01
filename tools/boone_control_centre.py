@@ -54,6 +54,11 @@ DEFAULT_MAX_BYTES = 500 * MIB
 UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 PROJECT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 GITHUB_API = "https://api.github.com"
+# A browser download opened with window.open() or <a download> cannot attach an
+# Authorization header, so a bearer-authenticated request also sets this
+# HttpOnly, SameSite=Strict cookie. GET/HEAD accept it; mutations still require
+# the header, which keeps CSRF out even if a browser sends the cookie.
+SESSION_COOKIE = "boone_token"
 
 
 class Config:
@@ -435,6 +440,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
+        if getattr(self, "_authenticated_browser", False) and CONFIG.token:
+            self.send_header(
+                "Set-Cookie",
+                "%s=%s; Path=/api; HttpOnly; SameSite=Strict"
+                % (SESSION_COOKIE, urllib.parse.quote(CONFIG.token, safe="")),
+            )
         for key, value in (headers or {}).items():
             self.send_header(key, value)
         if status >= 400 and self.command in ("POST", "PUT", "DELETE"):
@@ -453,14 +464,31 @@ class Handler(BaseHTTPRequestHandler):
     def _problem(self, problem: Problem) -> None:
         self._json(problem.status, {"error": problem.message})
 
+    def _cookie_token(self) -> str:
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == SESSION_COOKIE:
+                return urllib.parse.unquote(value)
+        return ""
+
     def _authorised(self, path: str) -> bool:
         if not CONFIG.token or path == "/api/health":
             return True
+        expected = CONFIG.token.encode("utf-8")
         header = self.headers.get("Authorization", "")
         prefix = "Bearer "
-        if not header.startswith(prefix):
+        if header.startswith(prefix):
+            if hmac.compare_digest(header[len(prefix):].encode("utf-8"), expected):
+                self._authenticated_browser = True
+                return True
             return False
-        return hmac.compare_digest(header[len(prefix):], CONFIG.token)
+        # The cookie exists only for browser GET downloads (reports and project
+        # ZIPs). It deliberately cannot authorise a mutation.
+        if self.command in ("GET", "HEAD"):
+            supplied = self._cookie_token()
+            if supplied and hmac.compare_digest(supplied.encode("utf-8"), expected):
+                return True
+        return False
 
     def _body_json(self) -> Dict[str, Any]:
         try:
@@ -641,6 +669,16 @@ class Handler(BaseHTTPRequestHandler):
                         break
                     remaining -= len(chunk)
                     yield chunk
+                # A client that disconnects mid-body must not be recorded as a
+                # successful upload: Content-Length said how many bytes were
+                # promised, and truncation is knowable even when the client
+                # did not declare a size at slot creation.
+                if remaining:
+                    raise Problem(
+                        400,
+                        "truncated upload: received %d of %d bytes"
+                        % (length - remaining, length),
+                    )
 
             with LOCK:
                 result = route_receive_upload(match.group(1), stream(), expected)

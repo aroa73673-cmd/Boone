@@ -16,6 +16,7 @@ import importlib
 import io
 import json
 import os
+import socket
 import stat
 import sys
 import tempfile
@@ -585,6 +586,107 @@ class MaintenanceTests(ControlCentreTestCase):
         status, payload = self.jcall("POST", "/api/builds", {"app": "boone"})
         self.assertEqual(status, 503)
         self.assertIn("not configured", payload["error"])
+
+
+class DownloadAuthTests(ControlCentreTestCase):
+    def test_browser_downloads_authenticate_with_the_session_cookie(self) -> None:
+        data = self.make_ipa_bytes()
+        status, created = self.jcall(
+            "POST", "/api/uploads", {"filename": "demo.ipa", "size": len(data)}
+        )
+        self.assertEqual(status, 201)
+        status, response, _body = self.call("PUT", created["upload_url"], data)
+        self.assertEqual(status, 200)
+        cookie_header = response.getheader("Set-Cookie") or ""
+        self.assertIn("HttpOnly", cookie_header)
+        self.assertIn("SameSite=Strict", cookie_header)
+        cookie = cookie_header.split(";", 1)[0]
+
+        upload_id = created["upload_id"]
+        status, _ = self.jcall("POST", "/api/uploads/%s/analyze" % upload_id)
+        self.assertEqual(status, 200)
+        status, project = self.jcall("POST", "/api/reconstruct", {"report_id": upload_id})
+        self.assertEqual(status, 201)
+
+        # window.open() / <a download> sends cookies but never an Authorization
+        # header, which is exactly the flow the UI uses for these routes.
+        for path in (
+            "/api/reports/" + upload_id,
+            "/api/reports/%s/html" % upload_id,
+            project["download_path"],
+        ):
+            with self.subTest(path=path):
+                status, _resp, body = self.call(
+                    "GET", path, token=False, headers={"Cookie": cookie}
+                )
+                self.assertEqual(status, 200, body[:200])
+
+        # The cookie must not authorise a mutation.
+        status, _ = self.jcall("POST", "/api/sweep", {}, token=False, headers={"Cookie": cookie})
+        self.assertEqual(status, 401)
+
+    def test_the_cookie_is_only_issued_after_a_valid_bearer_token(self) -> None:
+        status, response, _body = self.call("GET", "/api/stats", token="Bearer wrong-token")
+        self.assertEqual(status, 401)
+        self.assertIsNone(response.getheader("Set-Cookie"))
+
+    def test_report_is_unreadable_after_the_parent_upload_is_deleted(self) -> None:
+        upload_id = self.upload(self.make_ipa_bytes())
+        self.assertEqual(self.jcall("POST", "/api/uploads/%s/analyze" % upload_id)[0], 200)
+        self.assertEqual(self.jcall("GET", "/api/reports/" + upload_id)[0], 200)
+        self.assertEqual(self.jcall("DELETE", "/api/uploads/" + upload_id)[0], 200)
+        for path in ("/api/reports/" + upload_id, "/api/reports/%s/html" % upload_id):
+            with self.subTest(path=path):
+                status, payload = self.jcall("GET", path)
+                self.assertEqual(status, 404)
+                self.assertIn("not found", payload["error"])
+
+    def test_report_is_unreadable_as_soon_as_the_upload_expires(self) -> None:
+        upload_id = self.upload(self.make_ipa_bytes())
+        self.assertEqual(self.jcall("POST", "/api/uploads/%s/analyze" % upload_id)[0], 200)
+        record_path = os.path.join(
+            self.cc.CONFIG.data_dir, "uploads", upload_id, "record.json"
+        )
+        with open(record_path, "r", encoding="utf-8") as handle:
+            record = json.load(handle)
+        record["expires_at"] = (
+            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(record_path, "w", encoding="utf-8") as handle:
+            json.dump(record, handle)
+        for path in ("/api/reports/" + upload_id, "/api/reports/%s/html" % upload_id):
+            with self.subTest(path=path):
+                self.assertEqual(self.call("GET", path)[0], 404)
+
+    def test_truncated_body_is_rejected_and_not_recorded(self) -> None:
+        status, created = self.jcall(
+            "POST", "/api/uploads", {"filename": "cut.ipa", "size": 100}
+        )
+        self.assertEqual(status, 201)
+        request = (
+            "PUT %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer %s\r\n"
+            "Content-Type: application/octet-stream\r\nContent-Length: 100\r\n\r\n"
+            % (created["upload_url"], TOKEN)
+        ).encode("ascii") + b"0123456789"
+        conn = socket.create_connection(("127.0.0.1", self.port), timeout=15)
+        try:
+            conn.sendall(request)
+            conn.shutdown(socket.SHUT_WR)
+            response = b""
+            while True:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                response += chunk
+        finally:
+            conn.close()
+        self.assertIn(b"400", response.split(b"\r\n", 1)[0])
+        self.assertIn(b"truncated upload", response)
+        upload_id = created["upload_id"]
+        directory = os.path.join(self.cc.CONFIG.data_dir, "uploads", upload_id)
+        self.assertFalse(os.path.exists(os.path.join(directory, "blob.ipa")))
+        with open(os.path.join(directory, "record.json"), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["state"], "failed")
 
 
 class ServerBindingTests(unittest.TestCase):

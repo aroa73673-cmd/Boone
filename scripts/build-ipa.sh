@@ -40,6 +40,8 @@ set -euo pipefail
 
 fail() { echo "ERROR (build-ipa): $*" >&2; exit 1; }
 
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
 [[ "$(uname -s)" == "Darwin" ]] || fail "macOS only (this machine is $(uname -s)). xcodebuild does not exist on Linux/Windows."
 
 MODE="unsigned"
@@ -204,20 +206,12 @@ else
   cp -R "${APP_PATH}" "${STAGE_DIR}/Payload/"
   IPA_PATH="${OUTPUT_DIR}/${SCHEME}-unsigned.ipa"
   (cd "${STAGE_DIR}" && zip -qr "${OLDPWD}/${IPA_PATH}" Payload)
-  # A file called .ipa is not an IPA until it is proven to be one: verify the
-  # ZIP is readable and contains Payload/<App>.app before reporting success.
-  python3 - "${IPA_PATH}" <<'PY' || fail "Unsigned IPA is not a valid ZIP archive: ${IPA_PATH}"
-import sys, zipfile
-path = sys.argv[1]
-try:
-    with zipfile.ZipFile(path) as archive:
-        names = archive.namelist()
-except zipfile.BadZipFile as error:
-    raise SystemExit(f"bad zip: {error}")
-if not any(name.startswith("Payload/") and ".app/" in name for name in names):
-    raise SystemExit("archive has no Payload/<App>.app structure")
-print(f"Verified ZIP: {len(names)} entries, Payload/<App>.app present")
-PY
+  # A file called .ipa is not an IPA until it is proven to be one. The shared
+  # verifier checks the ZIP, Payload/<App>.app, Info.plist, and that the app
+  # executable is a real arm64 Mach-O image; a non-empty file would pass a
+  # weaker check.
+  python3 "${ROOT}/scripts/verify-ipa.py" "${IPA_PATH}" \
+    || fail "Unsigned IPA failed verification: ${IPA_PATH}"
   echo "Unsigned IPA: ${IPA_PATH}"
   echo "NOTE: this IPA is unsigned. It will not install until you re-sign it with your own certificate and provisioning profile."
 fi

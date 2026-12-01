@@ -31,6 +31,7 @@ import os
 import plistlib
 import re
 import sys
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -119,6 +120,16 @@ def spec_from_dict(data: Dict[str, Any]) -> Spec:
     )
     if not spec.screens:
         spec.screens = [Screen(name="Home", title="Home", summary="Start screen")]
+    # Two screen names that differ only by case or punctuation produce the same
+    # Swift file on a case-insensitive volume, silently dropping one screen.
+    seen: Dict[str, str] = {}
+    for screen in spec.screens:
+        key = screen.name.casefold()
+        if key in seen:
+            raise ValueError(
+                "screen name %r collides with %r" % (screen.name, seen[key])
+            )
+        seen[key] = screen.name
     return spec
 
 
@@ -161,7 +172,37 @@ def spec_from_report(report: Dict[str, Any]) -> Spec:
 
 
 def _swift_string(value: str) -> str:
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    """A Swift string literal that cannot break out of the literal.
+
+    Newlines, tabs and control characters are escaped rather than written raw:
+    a raw newline turns one literal into two lines of malformed source (or lets
+    text from an untrusted report inject code), and a raw NUL truncates the
+    file for some readers.
+    """
+    pieces = []
+    for character in value:
+        if character == "\\":
+            pieces.append("\\\\")
+        elif character == '"':
+            pieces.append('\\"')
+        elif character == "\n":
+            pieces.append("\\n")
+        elif character == "\r":
+            pieces.append("\\r")
+        elif character == "\t":
+            pieces.append("\\t")
+        elif ord(character) < 0x20 or ord(character) == 0x7F:
+            pieces.append("\\u{%X}" % ord(character))
+        else:
+            pieces.append(character)
+    return '"' + "".join(pieces) + '"'
+
+
+def _yaml_string(value: str) -> str:
+    """A double-quoted YAML scalar. JSON strings are valid YAML 1.2 scalars,
+    and json.dumps escapes newlines and quotes instead of letting them break
+    the document."""
+    return json.dumps(value)
 
 
 def _theme_swift(spec: Spec) -> str:
@@ -343,7 +384,10 @@ def swift_files(spec: Spec) -> Dict[str, str]:
         "Components.swift": _components_swift(),
     }
     for screen in spec.screens:
-        files["Screens/%sScreen.swift" % screen.name] = _screen_swift(screen)
+        target = "Screens/%sScreen.swift" % screen.name
+        if target.casefold() in {name.casefold() for name in files}:
+            raise ValueError("screen file %s would overwrite another generated file" % target)
+        files[target] = _screen_swift(screen)
     return files
 
 
@@ -372,7 +416,7 @@ targets:
     info:
       path: {spec.module}/Info.plist
       properties:
-        CFBundleDisplayName: {spec.display}
+        CFBundleDisplayName: {_yaml_string(spec.display)}
         UILaunchScreen: {{}}
     settings:
       base:
@@ -846,6 +890,23 @@ def generate(spec: Spec, out_dir: str) -> Dict[str, Any]:
     }
 
 
+def _case_collisions(out_dir: str) -> List[str]:
+    """Two paths that differ only by case are one file on a macOS volume."""
+    problems: List[str] = []
+    seen: Dict[str, str] = {}
+    for root, directories, files in os.walk(out_dir):
+        for name in directories + files:
+            relative = os.path.relpath(os.path.join(root, name), out_dir)
+            key = relative.casefold()
+            if key in seen:
+                problems.append(
+                    "filename collision: %s and %s" % (seen[key], relative)
+                )
+            else:
+                seen[key] = relative
+    return problems
+
+
 def validate_project(out_dir: str) -> List[str]:
     """Return a list of problems; empty means the project looks structurally valid."""
     problems: List[str] = []
@@ -865,7 +926,30 @@ def validate_project(out_dir: str) -> List[str]:
         if marker not in text:
             problems.append("project.pbxproj is missing %s" % marker)
 
+    problems.extend(_case_collisions(out_dir))
+
+    identifiers = re.findall(r"PRODUCT_BUNDLE_IDENTIFIER = ([^;]*);", text)
+    if not identifiers:
+        problems.append("project.pbxproj sets no PRODUCT_BUNDLE_IDENTIFIER")
+    for value in identifiers:
+        if not BUNDLE_ID_RE.match(value.strip()) or len(value.strip()) > 155:
+            problems.append("project.pbxproj has an invalid bundle identifier: %r" % value)
+
     module = projects[0][: -len(".xcodeproj")]
+    scheme = os.path.join(project_dir, "xcshareddata", "xcschemes", module + ".xcscheme")
+    if not os.path.isfile(scheme):
+        problems.append("shared scheme %s.xcscheme is missing" % module)
+    else:
+        try:
+            scheme_root = ET.parse(scheme).getroot()
+        except ET.ParseError as error:
+            problems.append("shared scheme does not parse: %s" % error)
+        else:
+            if scheme_root.tag != "Scheme":
+                problems.append("shared scheme root is not <Scheme>")
+            if not scheme_root.findall(".//BuildableReference"):
+                problems.append("shared scheme has no BuildableReference")
+
     source_root = os.path.join(out_dir, module)
     if not os.path.isdir(source_root):
         problems.append("source directory %s is missing" % module)
@@ -895,9 +979,18 @@ def validate_project(out_dir: str) -> List[str]:
     else:
         try:
             with open(info, "rb") as handle:
-                plistlib.loads(handle.read())
+                plist = plistlib.loads(handle.read())
         except Exception as error:  # noqa: BLE001 - report the parse failure
             problems.append("Info.plist does not parse: %s" % error)
+        else:
+            identifier = plist.get("CFBundleIdentifier") if isinstance(plist, dict) else None
+            if not identifier:
+                problems.append("Info.plist is missing CFBundleIdentifier")
+            elif identifier != "$(PRODUCT_BUNDLE_IDENTIFIER)":
+                problems.append(
+                    "Info.plist CFBundleIdentifier is not $(PRODUCT_BUNDLE_IDENTIFIER): %r"
+                    % identifier
+                )
 
     for relative in swift_files_found:
         path = os.path.join(source_root, relative)
