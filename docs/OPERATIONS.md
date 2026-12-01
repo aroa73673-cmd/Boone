@@ -101,6 +101,15 @@ A size is only “supported” on that host when the script reports
 
 * `backend=github_actions` dispatches `.github/workflows/workspace-build.yml`
   after staging the project ZIP (draft release or `BOONE_PUBLIC_URL` direct URL).
+  The workflow downloads/decrypts the bundle, runs
+  `scripts/build-workspace.sh`, and uploads the verified IPA, `build.log`, and
+  `provenance.json`. The server deletes the temporary draft release once the
+  run is terminal.
+* GitHub Actions secrets for this workflow: `BOONE_TRANSFER_SECRET` for
+  `github_draft` transport, `BOONE_WORKER_TOKEN` for `direct_url`, and the
+  signing secrets (`CERT_P12_BASE64`, `CERT_PASSWORD`,
+  `PROVISIONING_PROFILE_BASE64`, `TEAM_ID`, and optionally `BUNDLE_ID` /
+  `PROFILE_NAME`) for signed workspace builds.
 * `backend=macos_worker` queues the job for `tools/boone_macos_worker.py` on a
   real Mac with Xcode.
 * Success requires a stored IPA that passes `scripts/verify-ipa.py`.

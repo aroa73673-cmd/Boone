@@ -94,6 +94,26 @@ class BuildManagerTests(unittest.TestCase):
         self.assertEqual(jobs[0]["status"], "failed")
         self.assertIsNone(jobs[0]["github_run_id"])
 
+    def test_cleanup_deletes_ephemeral_workspace_release(self) -> None:
+        mgr = boone_builds.BuildManager(
+            self._tmp.name + "/cleanup",
+            github_token="token",
+            github_repository="owner/Boone",
+        )
+        calls = []
+
+        def fake_request(path, method="GET", payload=None, accept="application/vnd.github+json"):
+            calls.append((path, method))
+            return {}
+
+        mgr._gh_request = fake_request
+        job = {"build_id": "c" * 32, "release_tag": "boone-stage-abc", "release_id": 42}
+        mgr._cleanup_ephemeral_release(job)
+        self.assertIsNone(job["release_tag"])
+        self.assertIsNone(job["release_id"])
+        self.assertIn(("/repos/owner/Boone/releases/42", "DELETE"), calls)
+        self.assertIn(("/repos/owner/Boone/git/refs/tags/boone-stage-abc", "DELETE"), calls)
+
     def test_cancel_terminal_job_is_safe(self) -> None:
         job_id = "a" * 32
         job_dir = os.path.join(self._tmp.name, "builds", job_id)

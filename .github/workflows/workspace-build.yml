@@ -1,0 +1,201 @@
+name: Workspace Xcode build
+
+# Rebuilds an uploaded or edited iOS workspace on a real macOS runner. The
+# Control Centre dispatches this workflow with a short-lived workspace bundle,
+# either as an encrypted asset on a draft release (github_draft) or from the
+# Control Centre's worker bundle URL (direct_url). The resulting IPA is verified
+# by scripts/verify-ipa.py before the artifact is published.
+#
+# This workflow only accepts scalars as inputs; user project code is never
+# interpolated into shell commands. Checkout credentials are not persisted so
+# build scripts cannot read the workflow token.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: "Control Centre build id"
+        required: true
+        type: string
+      transport:
+        description: "github_draft or direct_url"
+        required: true
+        default: "github_draft"
+        type: string
+      bundle_url:
+        description: "Direct workspace ZIP URL (direct_url transport)"
+        required: false
+        default: ""
+        type: string
+      release_tag:
+        description: "Draft release tag with workspace.zip.enc (github_draft transport)"
+        required: false
+        default: ""
+        type: string
+      scheme:
+        description: "Xcode scheme (auto-detected when empty)"
+        required: false
+        default: ""
+        type: string
+      configuration:
+        description: "Build configuration"
+        required: false
+        default: "Release"
+        type: string
+      build_unsigned:
+        description: "Produce an unsigned IPA ('true' or 'false')"
+        required: false
+        default: "true"
+        type: string
+      build_signed:
+        description: "Produce a signed IPA ('true' or 'false'; needs signing secrets)"
+        required: false
+        default: "false"
+        type: string
+      export_method:
+        description: "Signed export method: ad-hoc, development, app-store-connect"
+        required: false
+        default: "ad-hoc"
+        type: string
+      bundle_id:
+        description: "Bundle identifier for signed exports (falls back to the BUNDLE_ID secret)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workspace-build-${{ inputs.build_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build workspace
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
+    timeout-minutes: 60
+    env:
+      BUILD_ID: ${{ inputs.build_id }}
+      TRANSPORT: ${{ inputs.transport }}
+      BUNDLE_URL: ${{ inputs.bundle_url }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      SCHEME: ${{ inputs.scheme }}
+      CONFIGURATION: ${{ inputs.configuration || 'Release' }}
+      BUILD_UNSIGNED: ${{ inputs.build_unsigned }}
+      BUILD_SIGNED: ${{ inputs.build_signed }}
+      EXPORT_METHOD: ${{ inputs.export_method || 'ad-hoc' }}
+    steps:
+      - name: Check out the build scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: ./scripts/select-xcode.sh "${XCODE_MAJOR:-26}"
+
+      - name: Acquire the workspace bundle
+        env:
+          TRANSFER_SECRET: ${{ secrets.BOONE_TRANSFER_SECRET || secrets.TRANSFER_SECRET }}
+          BOONE_WORKER_TOKEN: ${{ secrets.BOONE_WORKER_TOKEN }}
+          BOONE_CONTROL_TOKEN: ${{ secrets.BOONE_CONTROL_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/stage
+          case "${TRANSPORT}" in
+            github_draft)
+              : "${RELEASE_TAG:?release_tag is required for github_draft}"
+              : "${TRANSFER_SECRET:?BOONE_TRANSFER_SECRET must be set to decrypt the staged workspace}"
+              gh release download "${RELEASE_TAG}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --pattern 'workspace.zip.enc' \
+                --dir build/stage --clobber
+              openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 \
+                -in build/stage/workspace.zip.enc \
+                -out build/workspace.zip \
+                -pass env:TRANSFER_SECRET
+              ;;
+            direct_url)
+              : "${BUNDLE_URL:?bundle_url is required for direct_url}"
+              TOKEN="${BOONE_WORKER_TOKEN:-${BOONE_CONTROL_TOKEN:-}}"
+              if [ -n "${TOKEN}" ]; then
+                curl -fsSL --retry 5 --retry-all-errors \
+                  -H "Authorization: Bearer ${TOKEN}" \
+                  "${BUNDLE_URL}" -o build/workspace.zip
+              else
+                curl -fsSL --retry 5 --retry-all-errors \
+                  "${BUNDLE_URL}" -o build/workspace.zip
+              fi
+              ;;
+            *)
+              echo "::error::Unknown transport '${TRANSPORT}'" >&2
+              exit 1
+              ;;
+          esac
+          test -s build/workspace.zip
+          PYTHONPATH=tools python3 -c 'import sys, boone_analyzer; boone_analyzer.safe_extract_zip(sys.argv[1], sys.argv[2], reject_high_ratio=False)' \
+            build/workspace.zip build/workspace_src
+
+      - name: Install signing material
+        if: inputs.build_signed == 'true'
+        env:
+          CERT_P12_BASE64: ${{ secrets.CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+          PROFILE_NAME: ${{ secrets.PROFILE_NAME }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CERT_P12_BASE64}" ] || [ -z "${CERT_PASSWORD}" ] || [ -z "${PROVISIONING_PROFILE_BASE64}" ]; then
+            echo "::error::Signed workspace builds require CERT_P12_BASE64, CERT_PASSWORD and PROVISIONING_PROFILE_BASE64 Actions secrets." >&2
+            exit 1
+          fi
+          ./scripts/setup-signing.sh
+
+      - name: Build the workspace
+        env:
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+          BUNDLE_ID: ${{ inputs.bundle_id || secrets.BUNDLE_ID }}
+        run: |
+          set -euo pipefail
+          ARGS=(--project-dir build/workspace_src
+                --output-dir build/workspace_out
+                --configuration "${CONFIGURATION}"
+                --build-number "${GITHUB_RUN_NUMBER}")
+          if [ -n "${SCHEME}" ]; then
+            ARGS+=(--scheme "${SCHEME}")
+          fi
+          if [ "${BUILD_SIGNED}" = "true" ]; then
+            ARGS+=(--signed --export-method "${EXPORT_METHOD}")
+          elif [ "${BUILD_UNSIGNED}" = "true" ]; then
+            ARGS+=(--unsigned)
+          else
+            echo "::error::At least one of build_unsigned or build_signed must be 'true'." >&2
+            exit 1
+          fi
+          ./scripts/build-workspace.sh "${ARGS[@]}"
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p build/artifacts
+          shopt -s nullglob
+          for file in build/workspace_out/*.ipa \
+                      build/workspace_out/*.ipa.sha256 \
+                      build/workspace_out/build.log \
+                      build/workspace_out/provenance.json \
+                      build/workspace_out/export/*.ipa \
+                      build/workspace_out/export/*.ipa.sha256; do
+            cp "${file}" build/artifacts/
+          done
+          ls -l build/artifacts
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: workspace-${{ inputs.build_id }}
+          path: build/artifacts
+          if-no-files-found: warn
+          retention-days: 7

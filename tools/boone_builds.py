@@ -364,6 +364,7 @@ class BuildManager:
                 "github_run_url": None,
                 "workflow": self.workspace_workflow if backend == "github_actions" else "macos_worker",
                 "release_tag": None,
+                "release_id": None,
                 "failure_reason": None,
                 "artifacts": [],
                 "provenance": None,
@@ -487,12 +488,14 @@ class BuildManager:
                 if os.path.exists(enc_path):
                     os.unlink(enc_path)
             job["release_tag"] = release_tag
+        job["release_id"] = release_id
 
         inputs = {
             "build_id": job["build_id"],
             "transport": transport,
             "bundle_url": bundle_url,
             "release_tag": release_tag,
+            "bundle_id": job.get("bundle_id") or "",
             "scheme": job.get("scheme") or "",
             "configuration": job.get("configuration") or "Release",
             # workflow_dispatch boolean inputs are consumed as the strings
@@ -532,6 +535,14 @@ class BuildManager:
                 )
             except BuildError:
                 pass
+
+    def _cleanup_ephemeral_release(self, job: Dict[str, Any]) -> None:
+        tag = job.get("release_tag")
+        if not tag:
+            return
+        self._delete_ephemeral_release(job.get("release_id"), tag)
+        job["release_tag"] = None
+        job["release_id"] = None
 
     def _correlate_github_run(
         self, job: Dict[str, Any], workflow_file: str, known_ids: set
@@ -642,6 +653,7 @@ class BuildManager:
                         ", ".join(failed_names) if failed_names else "check logs",
                     )
                     self._fetch_github_logs(job, run_id, gh_jobs)
+                self._cleanup_ephemeral_release(job)
             self._save(job)
             return job
 
@@ -757,6 +769,8 @@ class BuildManager:
             job["status"] = "cancelled"
             job["finished_at"] = _now_iso()
             job["failure_reason"] = "Cancelled by user."
+            if job.get("release_tag") and self.github_configured():
+                self._cleanup_ephemeral_release(job)
             self._save(job)
             return job
 
