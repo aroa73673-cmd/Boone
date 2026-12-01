@@ -78,6 +78,21 @@ def _slug(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "", value) or "App"
 
 
+# These values are written unquoted into project.pbxproj and project.yml, so
+# anything outside a strict alphabet could corrupt or inject into the project.
+BUNDLE_ID_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$")
+MIN_IOS_RE = re.compile(r"^[0-9]{1,2}(\.[0-9]{1,2}){0,2}$")
+ACCENT_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+DEFAULT_BUNDLE_ID = "com.example.reconstructed"
+DEFAULT_MINIMUM_IOS = "16.0"
+
+
+def _checked(value: str, pattern: "re.Pattern[str]", label: str) -> str:
+    if not pattern.match(value) or len(value) > 155:
+        raise ValueError("%s %r is not valid" % (label, value))
+    return value
+
+
 def spec_from_dict(data: Dict[str, Any]) -> Spec:
     screens = []
     for entry in data.get("screens", []) or []:
@@ -94,10 +109,10 @@ def spec_from_dict(data: Dict[str, Any]) -> Spec:
             )
     spec = Spec(
         app_name=str(data.get("app_name", "GeneratedApp")),
-        bundle_id=str(data.get("bundle_id", "com.example.generated")),
+        bundle_id=_checked(str(data.get("bundle_id", "com.example.generated")), BUNDLE_ID_RE, "bundle_id"),
         display_name=str(data.get("display_name", "")),
-        minimum_ios=str(data.get("minimum_ios", "16.0")),
-        accent_color=str(data.get("accent_color", "#3B82F6")),
+        minimum_ios=_checked(str(data.get("minimum_ios", "16.0")), MIN_IOS_RE, "minimum_ios"),
+        accent_color=_checked(str(data.get("accent_color", "#3B82F6")), ACCENT_RE, "accent_color"),
         screens=screens,
         observed=dict(data.get("observed", {}) or {}),
         notes=[str(item) for item in data.get("notes", []) or []],
@@ -111,11 +126,23 @@ def spec_from_report(report: Dict[str, Any]) -> Spec:
     """Derive a spec from a boone_analyzer report."""
     app = report.get("app", {}) or {}
     name = _slug(str(app.get("bundle_name") or app.get("display_name") or "ReconstructedApp"))
+    notes = ["Screen structure was not observable in the IPA; a single Home screen was generated."]
+    # The report describes an arbitrary, untrusted IPA. A value that is not a
+    # well-formed identifier is replaced with a placeholder rather than written
+    # into the project, and the replacement is recorded.
+    bundle_id = str(app.get("bundle_id") or DEFAULT_BUNDLE_ID)
+    if not BUNDLE_ID_RE.match(bundle_id) or len(bundle_id) > 155:
+        notes.append("The observed bundle identifier was not well-formed; %s was used instead." % DEFAULT_BUNDLE_ID)
+        bundle_id = DEFAULT_BUNDLE_ID
+    minimum = str(app.get("minimum_version") or DEFAULT_MINIMUM_IOS)
+    if not MIN_IOS_RE.match(minimum):
+        notes.append("The observed minimum iOS version was not well-formed; %s was used instead." % DEFAULT_MINIMUM_IOS)
+        minimum = DEFAULT_MINIMUM_IOS
     return Spec(
         app_name=name,
-        bundle_id=str(app.get("bundle_id") or "com.example.reconstructed"),
+        bundle_id=bundle_id,
         display_name=str(app.get("display_name") or app.get("bundle_name") or name),
-        minimum_ios=str(app.get("minimum_version") or "16.0"),
+        minimum_ios=minimum,
         screens=[Screen(name="Home", title="Home", summary="Reconstructed entry screen")],
         observed={
             "bundle_id": app.get("bundle_id"),
@@ -124,7 +151,7 @@ def spec_from_report(report: Dict[str, Any]) -> Spec:
             "executable": app.get("executable"),
             "url_schemes": app.get("url_schemes", []),
         },
-        notes=["Screen structure was not observable in the IPA; a single Home screen was generated."],
+        notes=notes,
     )
 
 
@@ -829,7 +856,8 @@ def validate_project(out_dir: str) -> List[str]:
     pbx = os.path.join(project_dir, "project.pbxproj")
     if not os.path.isfile(pbx):
         return ["project.pbxproj is missing"]
-    text = open(pbx, encoding="utf-8").read()
+    with open(pbx, encoding="utf-8") as handle:
+        text = handle.read()
 
     if text.count("{") != text.count("}"):
         problems.append("project.pbxproj has unbalanced braces")
@@ -866,13 +894,15 @@ def validate_project(out_dir: str) -> List[str]:
         problems.append("Info.plist is missing")
     else:
         try:
-            plistlib.loads(open(info, "rb").read())
+            with open(info, "rb") as handle:
+                plistlib.loads(handle.read())
         except Exception as error:  # noqa: BLE001 - report the parse failure
             problems.append("Info.plist does not parse: %s" % error)
 
     for relative in swift_files_found:
         path = os.path.join(source_root, relative)
-        body = open(path, encoding="utf-8").read()
+        with open(path, encoding="utf-8") as handle:
+            body = handle.read()
         if body.count("{") != body.count("}"):
             problems.append("%s has unbalanced braces" % relative)
         if "TODO" in body:
@@ -904,14 +934,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.spec:
         try:
-            data = json.loads(open(args.spec, encoding="utf-8").read())
+            with open(args.spec, encoding="utf-8") as handle:
+                data = json.loads(handle.read())
         except (OSError, json.JSONDecodeError) as error:
             print("error: cannot read spec: %s" % error, file=sys.stderr)
             return 2
         spec = spec_from_dict(data)
     elif args.from_report:
         try:
-            data = json.loads(open(args.from_report, encoding="utf-8").read())
+            with open(args.from_report, encoding="utf-8") as handle:
+                data = json.loads(handle.read())
         except (OSError, json.JSONDecodeError) as error:
             print("error: cannot read report: %s" % error, file=sys.stderr)
             return 2

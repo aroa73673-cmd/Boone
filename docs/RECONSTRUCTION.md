@@ -86,3 +86,12 @@ device — an unsigned IPA cannot be installed on a device.
 `tests/test_reconstruct.py` asserts the disclaimer, the absence of `TODO`s,
 balanced braces, that every Swift file is referenced, that a tampered project
 fails validation, and that a hostile app name cannot escape the output directory.
+
+## Input validation
+
+`bundle_id`, `minimum_ios` and `accent_color` are written unquoted into
+`project.pbxproj` and `project.yml`, so `spec_from_dict` rejects anything outside
+a strict alphabet (reverse-DNS bundle id, `16` / `16.0` / `16.0.1`, `#RRGGBB`)
+with a `ValueError` (HTTP 400 from the Control Centre). `spec_from_report`
+reads an arbitrary, untrusted IPA: a malformed observed value is replaced with a
+placeholder and the replacement is recorded in the spec's notes.
