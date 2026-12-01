@@ -1,0 +1,42 @@
+name: Repair (one-off)
+
+# Temporary: applies a single validator fix, runs the repository suite and
+# commits the result. It removes itself and its script in the same commit.
+
+on:
+  push:
+    branches:
+      - boone/complete-platform
+    paths:
+      - .github/workflows/repair.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  repair:
+    name: Apply the validator fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
+        with:
+          ref: boone/complete-platform
+
+      - name: Apply the fix
+        run: python3 .github/scripts/repair_validator.py
+
+      - name: Run the repository tests
+        run: bash scripts/run-tests.sh
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "boone-repair"
+          git config user.email "aroa73673@gmail.com"
+          git rm -q .github/workflows/repair.yml .github/scripts/repair_validator.py
+          git add tools/boone_reconstruct.py
+          git commit -m "Validate that referenced Swift files still exist on disk"
+          git push origin HEAD:boone/complete-platform
