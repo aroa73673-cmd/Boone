@@ -12,7 +12,7 @@ final class AppCatalogService: Sendable {
 
     func fetchApps() async throws -> [AppItem] {
         let catalog = try await api.request(CatalogResponse.self, path: "/api/catalog")
-        let favourites = favouriteIDs()
+        let favourites = favouriteIDs() ?? []
         return catalog.apps.map { entry in
             let id = AppItem.stableID(for: entry.slug)
             let category: AppItem.Category = entry.slug.contains("game") || entry.slug.contains("arcade")
@@ -38,7 +38,9 @@ final class AppCatalogService: Sendable {
     }
 
     func applyFavourites(to items: [AppItem]) -> [AppItem] {
-        let favourites = favouriteIDs()
+        // When nothing has been stored yet, keep each item's own default so
+        // fixtures and previews retain their favourite state.
+        guard let favourites = favouriteIDs() else { return items }
         return items.map { item in
             var copy = item
             copy.isFavourite = favourites.contains(item.id)
@@ -47,7 +49,7 @@ final class AppCatalogService: Sendable {
     }
 
     func setFavourite(_ app: AppItem, isFavourite: Bool) {
-        var ids = favouriteIDs()
+        var ids = favouriteIDs() ?? []
         if isFavourite {
             ids.insert(app.id)
         } else {
@@ -56,9 +58,9 @@ final class AppCatalogService: Sendable {
         saveFavouriteIDs(ids)
     }
 
-    private func favouriteIDs() -> Set<UUID> {
+    private func favouriteIDs() -> Set<UUID>? {
         guard let stored = UserDefaults.standard.array(forKey: favouritesKey) as? [String] else {
-            return []
+            return nil
         }
         return Set(stored.compactMap(UUID.init(uuidString:)))
     }
