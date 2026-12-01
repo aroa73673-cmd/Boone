@@ -172,7 +172,7 @@ jobs:
       xcode_major:   ${{ steps.r.outputs.xcode_major }}
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
 
       - name: Make scripts executable
         run: chmod +x scripts/*.sh
@@ -200,7 +200,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
 
       - name: Make scripts executable
         # The execute bit on scripts/select-xcode.sh is not stored in the
@@ -258,7 +258,7 @@ jobs:
     if: inputs.lane != 'package-only'
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
 
       - name: Make scripts executable
         # The execute bit on scripts/select-xcode.sh is not stored in the
@@ -270,7 +270,11 @@ jobs:
         run: ./scripts/select-xcode.sh "${XCODE_MAJOR}"
 
       - name: Fetch source (remote apps only)
-        run: ./scripts/fetch-source.sh --app "${{ needs.preflight.outputs.app }}" || true
+        # A fetch failure must fail the job. Swallowing it here previously let a
+        # stale/failed checkout reach the test step and produce a confusing
+        # compile error instead of the real cause.
+        if: needs.preflight.outputs.source_mode == 'remote'
+        run: ./scripts/fetch-source.sh --app "${{ needs.preflight.outputs.app }}"
 
       - name: Apply patches
         run: ./scripts/apply-patches.sh --app "${{ needs.preflight.outputs.app }}"
@@ -314,17 +318,19 @@ jobs:
     # name should read this job.
     runs-on: ${{ needs.preflight.outputs.runner }}
     timeout-minutes: 60
-    needs: [preflight, validate]
+    # Packaging never starts before the unit tests pass. The package-only lane
+    # is the one case where `test` is skipped, and that is accepted explicitly.
+    needs: [preflight, validate, test]
     # Never on a pull request: PRs (especially from forks) must not reach
     # signing material, and must not publish artefacts.
     # test-only stops after the tests, so no IPA is produced by design.
-    if: github.event_name != 'pull_request' && inputs.lane != 'test-only'
+    if: github.event_name != 'pull_request' && inputs.lane != 'test-only' && !cancelled() && needs.preflight.result == 'success' && needs.validate.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped')
     env:
       CONFIGURATION: Release
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
 
       - name: Make scripts executable
         # The execute bit on scripts/select-xcode.sh is not stored in the
