@@ -55,6 +55,13 @@ for path in \
   scripts/validate-registry.py \
   scripts/run-tests.sh \
   tests/test_registry.py \
+  tests/ipa_fixtures.py \
+  tests/test_analyzer.py \
+  tests/test_archive_security.py \
+  tests/test_control_centre.py \
+  tests/test_reconstruct.py \
+  tests/test_storage.py \
+  tests/test_ai.py \
   scripts/preflight.sh \
   scripts/rewrite-bundle-id.sh \
   scripts/write-provenance.sh \

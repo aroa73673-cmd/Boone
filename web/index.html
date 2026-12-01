@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Boone Control Centre</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header>
+  <h1>Boone Control Centre</h1>
+  <div class="sub" id="conn-status">Not connected</div>
+</header>
+
+<nav id="tabs">
+  <button class="tab active" data-tab="dashboard">Dashboard</button>
+  <button class="tab" data-tab="upload">Upload</button>
+  <button class="tab" data-tab="analyzer">Analyzer</button>
+  <button class="tab" data-tab="metadata">Metadata</button>
+  <button class="tab" data-tab="binary">Binary</button>
+  <button class="tab" data-tab="entitlements">Entitlements</button>
+  <button class="tab" data-tab="workspace">Workspace</button>
+  <button class="tab" data-tab="generator">Generator</button>
+  <button class="tab" data-tab="build">Cloud Build</button>
+  <button class="tab" data-tab="logs">Logs</button>
+  <button class="tab" data-tab="artifacts">Artifacts</button>
+  <button class="tab" data-tab="settings">Settings</button>
+</nav>
+
+<main>
+  <!-- 1. Dashboard -->
+  <section class="active" id="tab-dashboard">
+    <div class="card">
+      <h2>System</h2>
+      <p class="hint">Live state from this server. Nothing here is simulated.</p>
+      <dl class="kv" id="health-kv"><dt>Status</dt><dd>checking…</dd></dl>
+    </div>
+    <div class="card">
+      <h2>Storage</h2>
+      <dl class="kv" id="stats-kv"></dl>
+      <button class="secondary" id="btn-sweep">Delete expired uploads</button>
+    </div>
+    <div class="card">
+      <h2>Latest report</h2>
+      <div id="latest-report"><p class="hint">No report yet. Upload an IPA first.</p></div>
+    </div>
+  </section>
+
+  <!-- 2. Upload -->
+  <section id="tab-upload">
+    <div class="card">
+      <h2>Upload an IPA</h2>
+      <p class="hint">Private storage. The file is deleted automatically when its lifetime ends, and it is never served as a public URL.</p>
+      <div class="file-wrap file-drop">
+        <strong id="file-label">Choose an IPA</strong>
+        <span>Tap to pick a file (up to 500 MiB)</span>
+        <input type="file" id="file-input" accept=".ipa,.zip,application/octet-stream">
+      </div>
+      <label for="upload-ttl">Keep for (hours)</label>
+      <input id="upload-ttl" type="number" min="1" max="168" value="24">
+      <button id="btn-upload" disabled>Upload</button>
+      <progress id="upload-progress" value="0" max="100" hidden></progress>
+      <div id="upload-detail" class="hint"></div>
+    </div>
+    <div class="card">
+      <h2>Uploaded file</h2>
+      <dl class="kv" id="upload-kv"><dt>Upload</dt><dd>none</dd></dl>
+      <button id="btn-analyze" disabled>Analyze this IPA</button>
+    </div>
+  </section>
+
+  <!-- 3. Analyzer -->
+  <section id="tab-analyzer">
+    <div class="card">
+      <h2>Analysis</h2>
+      <p class="hint">Run the analyzer on the uploaded file. Reports are private and stored server-side.</p>
+      <button id="btn-run-analysis" disabled>Run analysis</button>
+      <div id="analysis-summary"></div>
+    </div>
+    <div class="card">
+      <h2>Report actions</h2>
+      <div class="row">
+        <button class="secondary" id="btn-report-json" disabled>JSON</button>
+        <button class="secondary" id="btn-report-html" disabled>HTML</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Conclusions</h2>
+      <ul class="list" id="conclusion-list"><li class="hint">No report yet.</li></ul>
+    </div>
+  </section>
+
+  <!-- 4. Application metadata -->
+  <section id="tab-metadata">
+    <div class="card">
+      <h2>Application</h2>
+      <dl class="kv" id="metadata-kv"><dt>Application</dt><dd>No report yet.</dd></dl>
+    </div>
+  </section>
+
+  <!-- 5. Binary inspector -->
+  <section id="tab-binary">
+    <div class="card">
+      <h2>Mach-O binaries</h2>
+      <div id="binary-list"><p class="hint">No report yet.</p></div>
+    </div>
+    <div class="card">
+      <h2>Architectures</h2>
+      <dl class="kv" id="arch-kv"></dl>
+    </div>
+  </section>
+
+  <!-- 6. Entitlements and provisioning -->
+  <section id="tab-entitlements">
+    <div class="card">
+      <h2>Provisioning profile</h2>
+      <dl class="kv" id="profile-kv"><dt>Profile</dt><dd>No report yet.</dd></dl>
+    </div>
+    <div class="card">
+      <h2>Entitlements</h2>
+      <ul class="list" id="entitlement-list"><li class="hint">No report yet.</li></ul>
+    </div>
+  </section>
+
+  <!-- 7. Reconstruction workspace -->
+  <section id="tab-workspace">
+    <div class="card">
+      <h2>Reconstruction workspace</h2>
+      <p class="hint">Generates a <em>new</em> SwiftUI project from the report's metadata. The original source code is not recovered.</p>
+      <button id="btn-reconstruct" disabled>Generate project from report</button>
+      <div id="reconstruct-result"></div>
+    </div>
+    <div class="card">
+      <h2>AI workspace</h2>
+      <p class="hint">Explains the report. Uses the configured provider; the default is deterministic and offline.</p>
+      <label for="ai-question">Question</label>
+      <textarea id="ai-question">Summarise this app for a developer.</textarea>
+      <button id="btn-ai" disabled>Explain</button>
+      <pre id="ai-answer" hidden></pre>
+      <div class="sub" id="ai-provider"></div>
+    </div>
+  </section>
+
+  <!-- 8. SwiftUI project generator -->
+  <section id="tab-generator">
+    <div class="card">
+      <h2>Project generator</h2>
+      <p class="hint">Write a spec, generate a compilable SwiftUI project, download it as a zip.</p>
+      <label for="spec-app">App name</label>
+      <input id="spec-app" value="GeneratedApp">
+      <label for="spec-bundle">Bundle identifier</label>
+      <input id="spec-bundle" value="com.example.generated">
+      <label for="spec-ios">Minimum iOS</label>
+      <input id="spec-ios" value="16.0">
+      <label for="spec-screens">Screens (one per line, Name: Title)</label>
+      <textarea id="spec-screens">Home: Home
+Settings: Settings</textarea>
+      <button id="btn-generate">Generate project</button>
+      <div id="generate-result"></div>
+    </div>
+  </section>
+
+  <!-- 9. Cloud Xcode build -->
+  <section id="tab-build">
+    <div class="card">
+      <h2>GitHub Actions</h2>
+      <p class="hint">Requires a GitHub token with <code>actions:write</code> configured on the server. Without one the panel reports that it is unavailable — it does not pretend.</p>
+      <label for="build-app">App slug</label>
+      <input id="build-app" value="boone">
+      <label for="build-lane">Lane</label>
+      <select id="build-lane">
+        <option value="build">build</option>
+        <option value="test-only">test-only</option>
+        <option value="package-only">package-only</option>
+      </select>
+      <button id="btn-dispatch" disabled>Dispatch build</button>
+      <div id="dispatch-result"></div>
+    </div>
+  </section>
+
+  <!-- 10. Build logs -->
+  <section id="tab-logs">
+    <div class="card">
+      <h2>Recent runs</h2>
+      <button class="secondary" id="btn-refresh-runs">Refresh</button>
+      <div id="runs-list"><p class="hint">No runs loaded.</p></div>
+    </div>
+  </section>
+
+  <!-- 11. Artifacts -->
+  <section id="tab-artifacts">
+    <div class="card">
+      <h2>Artifacts</h2>
+      <p class="hint">Artifacts are attached to Actions runs. Open a run to download its IPA.</p>
+      <div id="artifacts-list"><p class="hint">Refresh runs in the Logs tab first.</p></div>
+    </div>
+  </section>
+
+  <!-- 12. Settings -->
+  <section id="tab-settings">
+    <div class="card">
+      <h2>Connection</h2>
+      <label for="api-token">Control token (stored on this device only)</label>
+      <input id="api-token" type="password" autocomplete="off" placeholder="Required when the server sets BOONE_CONTROL_TOKEN">
+      <button class="secondary" id="btn-save-token">Save token</button>
+    </div>
+    <div class="card">
+      <h2>Server settings</h2>
+      <dl class="kv" id="settings-kv"></dl>
+      <label for="setting-provider">AI provider</label>
+      <select id="setting-provider">
+        <option value="local">local (offline, deterministic)</option>
+        <option value="ollama">ollama (local model)</option>
+        <option value="openai">openai-compatible</option>
+      </select>
+      <label for="setting-model">Model (ollama/openai)</label>
+      <input id="setting-model" placeholder="llama3.1">
+      <label for="setting-host">Ollama host</label>
+      <input id="setting-host" placeholder="http://127.0.0.1:11434">
+      <label for="setting-retention">Upload lifetime (hours)</label>
+      <input id="setting-retention" type="number" min="1" max="720" value="24">
+      <button id="btn-save-settings">Save settings</button>
+    </div>
+    <div class="card">
+      <h2>Security</h2>
+      <ul class="list">
+        <li>Uploaded IPAs are private and expire automatically.</li>
+        <li>No certificate, profile or API key is stored in this repository.</li>
+        <li>The analyzer never decrypts FairPlay content and never bypasses code signing.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

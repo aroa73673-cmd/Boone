@@ -9,9 +9,8 @@
 # describe, and no measured Xcode version means the manifest would be a guess.
 #
 # Independent verification (any machine, no Xcode):
+#   python3 scripts/verify-ipa.py BooneApp-unsigned.ipa
 #   shasum -a 256 -c BooneApp-unsigned.ipa.sha256
-#   unzip -p <ipa> 'Payload/*.app/Info.plist' > /tmp/i.plist
-#   python3 -c 'import plistlib;print(plistlib.load(open("/tmp/i.plist","rb"))["CFBundleIdentifier"])'
 set -euo pipefail
 
 fail() { echo "ERROR (provenance): $*" >&2; exit 1; }
@@ -44,6 +43,20 @@ if [[ -z "${IPA}" ]]; then
 fi
 [[ -n "${IPA}" && -s "${IPA}" ]] \
   || fail "no IPA in build/. Provenance cannot describe a build that produced nothing."
+
+# Package invokes this before uploading any artifacts. Boone's unsigned build
+# always writes <scheme>-unsigned.ipa in build/; do not let an invalid IPA ship.
+if [[ "${IPA}" == *-unsigned.ipa ]]; then
+  python3 scripts/verify-ipa.py "${IPA}"
+fi
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  for unsigned in build/*-unsigned.ipa; do
+    [[ -f "${unsigned}" ]] || continue
+    if [[ ! "${unsigned}" -ef "${IPA}" ]]; then
+      python3 scripts/verify-ipa.py "${unsigned}"
+    fi
+  done
+fi
 
 COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
 [[ -n "${COMMIT}" ]] || fail "not a git repository (or no commits): the source commit is required evidence."
