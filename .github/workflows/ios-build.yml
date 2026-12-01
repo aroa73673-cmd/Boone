@@ -181,6 +181,7 @@ jobs:
         id: r
         env:
           APP_INPUT: ${{ inputs.app }}
+          MACOS_RUNNER: ${{ vars.MACOS_RUNNER }}
         run: |
           # An empty input means "the registry's default_app". An unknown slug,
           # a non-active app, or a build type this system cannot build exits 1
