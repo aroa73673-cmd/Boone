@@ -253,7 +253,7 @@ jobs:
   test:
     name: Unit tests
     runs-on: ${{ needs.preflight.outputs.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     needs: [preflight, validate]
     # package-only exists to skip everything except the archive and export.
     if: inputs.lane != 'package-only'
@@ -303,13 +303,42 @@ jobs:
           [ -n "${UDID}" ] || { echo "::error::No simulator was selected."; exit 1; }
           xcrun simctl bootstatus "${UDID}" -b
           echo "Simulator booted."
-          xcodebuild test \
-            -project "${PROJECT_PATH}" \
-            -scheme "${SCHEME_NAME}" \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,id=${UDID}" \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO
+
+          run_tests() {
+            xcodebuild test \
+              -project "${PROJECT_PATH}" \
+              -scheme "${SCHEME_NAME}" \
+              -configuration Debug \
+              -destination "platform=iOS Simulator,id=${UDID}" \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGNING_ALLOWED=NO
+          }
+
+          mkdir -p build
+          set +e
+          run_tests 2>&1 | tee build/unit-tests.log
+          STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "${STATUS}" -eq 0 ]; then
+            exit 0
+          fi
+
+          # GitHub-hosted simulators occasionally crash SpringBoard while
+          # launching the test runner. That is infrastructure, not a test
+          # failure, so reset the device and try once more.
+          if grep -Eq 'Simulator device failed to launch|Failed to install or launch the test runner|SpringBoard.*crash|XPC error received on message reply handler' build/unit-tests.log; then
+            echo "::warning::Simulator launch failed; resetting the device and retrying once."
+            xcrun simctl shutdown "${UDID}" 2>/dev/null || true
+            xcrun simctl erase "${UDID}" 2>/dev/null || true
+            xcrun simctl boot "${UDID}" 2>/dev/null || true
+            xcrun simctl bootstatus "${UDID}" -b
+            set +e
+            run_tests 2>&1 | tee build/unit-tests-retry.log
+            RETRY_STATUS=${PIPESTATUS[0]}
+            set -e
+            exit "${RETRY_STATUS}"
+          fi
+          exit "${STATUS}"
 
   # ---------------------------------------------------------------------------
   package:

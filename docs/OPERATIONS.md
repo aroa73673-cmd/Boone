@@ -77,7 +77,8 @@ the repository-wide names remain the fallback (D7).
 | `licence not verified` in CI | `licence_status` is not `verified` | read the licence, set it in the registry |
 | `licence text changed` | same id, different text | review, re-run with `--accept-licence-change`, update `licence_sha256` |
 | `built app has CFBundleIdentifier …` | an identifier is still overridden | search `PRODUCT_BUNDLE_IDENTIFIER`, `INFOPLIST_KEY_CFBundleIdentifier`, `export_presets.cfg` |
-| `xcodebuild` hung | no timeout | each job has a timeout (validate 40, test 40, build 60 minutes) |
+| `xcodebuild` hung | no timeout | each job has a timeout (validate 40, test 60, build 60 minutes) |
+| `Simulator device failed to launch` / SpringBoard crash | hosted-simulator flake | the test job resets the device and retries once; inspect `build/unit-tests*.log` if it recurs |
 | Unity lane refuses | disk or credentials | that is the intended experimental gate |
 
 ## Control Centre + iPhone path
