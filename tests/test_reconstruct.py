@@ -16,7 +16,7 @@ import boone_reconstruct as reconstruct  # noqa: E402
 SPEC = {
     "app_name": "Field Notes",
     "bundle_id": "com.example.fieldnotes",
-    "deployment_target": "16.0",
+    "minimum_ios": "16.0",
     "screens": [
         {"name": "Home", "title": "Home", "summary": "Landing screen"},
         {"name": "Settings", "title": "Settings", "summary": "Preferences"},
@@ -33,7 +33,7 @@ class ReconstructTests(unittest.TestCase):
         self.out = os.path.join(self._tmp.name, "project")
 
     def _generate(self) -> dict:
-        return reconstruct.generate(SPEC, self.out)
+        return reconstruct.generate(reconstruct.spec_from_dict(SPEC), self.out)
 
     def test_generates_a_project(self) -> None:
         result = self._generate()
@@ -66,7 +66,13 @@ class ReconstructTests(unittest.TestCase):
 
         info = os.path.join(self.out, "FieldNotes", "Info.plist")
         data = plistlib.load(open(info, "rb"))
-        self.assertEqual(data["CFBundleIdentifier"], "com.example.fieldnotes")
+        # Xcode substitutes the bundle id from the build settings, so Info.plist
+        # carries the variable and the project file carries the real value.
+        self.assertEqual(data["CFBundleIdentifier"], "$(PRODUCT_BUNDLE_IDENTIFIER)")
+        pbx = open(
+            os.path.join(self.out, "FieldNotes.xcodeproj", "project.pbxproj"), encoding="utf-8"
+        ).read()
+        self.assertIn("PRODUCT_BUNDLE_IDENTIFIER = com.example.fieldnotes;", pbx)
 
     def test_reconstruction_md_is_honest(self) -> None:
         self._generate()

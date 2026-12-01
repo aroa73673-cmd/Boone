@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import os
 import sys
 import tempfile
-import time
 import unittest
+from unittest import mock
 
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
@@ -57,20 +58,23 @@ class StorageTests(unittest.TestCase):
             self.store.get("0" * 32)
 
     def test_expiry_is_enforced_on_read(self) -> None:
-        store = storage.UploadStore(self._tmp.name + "/exp", ttl_seconds=0)
+        store = storage.UploadStore(self._tmp.name + "/exp", ttl_seconds=60)
         record = store.create(filename="old.ipa", declared_size=1)
         store.write_stream(record.upload_id, [b"x"])
-        time.sleep(0.01)
-        with self.assertRaises(storage.UploadNotFound):
-            store.get(record.upload_id)
+        later = storage._now() + datetime.timedelta(seconds=120)
+        with mock.patch.object(storage, "_now", return_value=later):
+            with self.assertRaises(storage.UploadNotFound):
+                store.get(record.upload_id)
 
     def test_sweep_removes_expired(self) -> None:
-        store = storage.UploadStore(self._tmp.name + "/sweep", ttl_seconds=0)
+        store = storage.UploadStore(self._tmp.name + "/sweep", ttl_seconds=60)
         record = store.create(filename="old.ipa", declared_size=1)
         store.write_stream(record.upload_id, [b"x"])
-        time.sleep(0.01)
-        removed = store.sweep()
-        self.assertGreaterEqual(removed, 1)
+        later = storage._now() + datetime.timedelta(seconds=120)
+        with mock.patch.object(storage, "_now", return_value=later):
+            result = store.sweep()
+        self.assertGreaterEqual(result["removed_count"], 1)
+        self.assertFalse(os.path.isdir(os.path.join(store._uploads, record.upload_id)))
 
     def test_delete_removes_the_upload(self) -> None:
         record = self._upload(b"gone")
