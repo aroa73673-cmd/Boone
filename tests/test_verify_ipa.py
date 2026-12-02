@@ -29,7 +29,7 @@ class VerifyIPATests(unittest.TestCase):
     def test_valid_bundle_reports_byte_count_and_digest(self):
         fx.write_zip(str(self.ipa), [
             (APP + "Info.plist", fx.info_plist()),
-            (fx.special_member(APP + "Demo", stat.S_IFREG | 0o755), fx.macho()),
+            (fx.special_member(APP + "Demo", stat.S_IFREG | 0o755), fx.macho(platform=fx.PLATFORM_IOS)),
         ])
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -57,13 +57,33 @@ class VerifyIPATests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("not an arm64 Mach-O", result.stderr)
 
+    def test_rejects_arm64_images_that_are_not_ios_device_executables(self):
+        cases = (
+            ("dylib", fx.macho(filetype=fx.MH_DYLIB, platform=fx.PLATFORM_IOS), "MH_EXECUTE"),
+            ("simulator", fx.macho(platform=fx.PLATFORM_IOSSIMULATOR), "platform: 7"),
+            ("macos", fx.macho(platform=fx.PLATFORM_MACOS), "platform: 1"),
+            ("no platform", fx.macho(), "platform: none"),
+            ("fat simulator slice", fx.fat_macho([
+                (fx.CPU_ARM64, fx.SUBTYPE_ARM64, fx.macho(platform=fx.PLATFORM_IOSSIMULATOR)),
+            ]), "platform: 7"),
+        )
+        for label, payload, reason in cases:
+            with self.subTest(label):
+                fx.write_zip(str(self.ipa), [
+                    (APP + "Info.plist", fx.info_plist()),
+                    (fx.special_member(APP + "Demo", stat.S_IFREG | 0o755), payload),
+                ])
+                result = self.run_verifier()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(reason, result.stderr)
+
     def test_accepts_a_universal_binary_with_an_arm64_slice(self):
         fx.write_zip(str(self.ipa), [
             (APP + "Info.plist", fx.info_plist()),
             (fx.special_member(APP + "Demo", stat.S_IFREG | 0o755), fx.fat_macho([
                 (fx.CPU_X86_64, fx.SUBTYPE_X86_64,
                  fx.macho(cputype=fx.CPU_X86_64, subtype=fx.SUBTYPE_X86_64)),
-                (fx.CPU_ARM64, fx.SUBTYPE_ARM64, fx.macho()),
+                (fx.CPU_ARM64, fx.SUBTYPE_ARM64, fx.macho(platform=fx.PLATFORM_IOS)),
             ])),
         ])
         result = self.run_verifier()

@@ -27,6 +27,10 @@ MH_EXECUTE = 2
 MH_DYLIB = 6
 
 LC_CODE_SIGNATURE = 0x1D
+LC_BUILD_VERSION = 0x32
+PLATFORM_MACOS = 1
+PLATFORM_IOS = 2
+PLATFORM_IOSSIMULATOR = 7
 CSMAGIC_EMBEDDED_SIGNATURE = 0xFADE0CC0
 CSMAGIC_EMBEDDED_ENTITLEMENTS = 0xFADE7171
 CSSLOT_ENTITLEMENTS = 5
@@ -52,22 +56,31 @@ def macho(
     swift: bool = False,
     objc: bool = False,
     big_endian: bool = False,
+    platform: Optional[int] = None,
 ) -> bytes:
     """Build a minimal but well-formed 64-bit Mach-O image.
 
     Real arm64 and x86_64 images are little-endian; ``big_endian`` exists so the
-    parser's other byte order is exercised too.
+    parser's other byte order is exercised too. ``platform`` adds an
+    LC_BUILD_VERSION command for that platform (PLATFORM_IOS for a device app).
     """
     endian = ">" if big_endian else "<"
     header_size = 32
     signature = entitlements_blob(entitlements) if entitlements is not None else b""
     commands = b""
+    ncmds = 0
+    if platform is not None:
+        # cmd, cmdsize, platform, minos (17.0), sdk (17.0), ntools
+        commands += struct.pack(endian + "IIIIII", LC_BUILD_VERSION, 24, platform, 0x110000, 0x110000, 0)
+        ncmds += 1
     if entitlements is not None:
         # cmd, cmdsize, dataoff (from the start of this slice), datasize
-        commands = struct.pack(endian + "IIII", LC_CODE_SIGNATURE, 16, header_size + 16, len(signature))
+        dataoff = header_size + len(commands) + 16
+        commands += struct.pack(endian + "IIII", LC_CODE_SIGNATURE, 16, dataoff, len(signature))
+        ncmds += 1
     header = (
         struct.pack(endian + "I", MH_MAGIC_64)
-        + struct.pack(endian + "iiIIII", cputype, subtype, filetype, 1 if commands else 0, len(commands), 0)
+        + struct.pack(endian + "iiIIII", cputype, subtype, filetype, ncmds, len(commands), 0)
         + struct.pack(endian + "I", 0)  # reserved
     )
     body = b""
