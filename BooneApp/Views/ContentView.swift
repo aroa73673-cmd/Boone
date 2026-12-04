@@ -24,6 +24,11 @@ struct ContentView: View {
                     Label("Builds", systemImage: "hammer")
                 }
 
+            BallPredictorView()
+                .tabItem {
+                    Label("Ball", systemImage: "figure.basketball")
+                }
+
             SettingsView()
                 .tabItem {
                     Label("Settings", systemImage: "gear")

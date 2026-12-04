@@ -33,6 +33,8 @@
 		103B5E37216BD8C3C5CFD872 /* UploadManagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5543B6BED0A9997FF5003A8 /* UploadManagerView.swift */; };
 		3F352F6CCAD7BE1D2DB936B1 /* InspectionReportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C1DA1DAF22376DF93C7CB32 /* InspectionReportView.swift */; };
 		25753F71523C30D34E1EA7A8 /* WorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F069BBAC7BA3017A1AEDBB0C /* WorkspaceView.swift */; };
+		B41A7E0C2D3F4A5B6C7D8EA0 /* BallPredictor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B41A7E0C2D3F4A5B6C7D8E9F /* BallPredictor.swift */; };
+		C52B8F1D3E4A5B6C7D8E9FA1 /* BallNet.mlmodel in Resources */ = {isa = PBXBuildFile; fileRef = C52B8F1D3E4A5B6C7D8E9FA0 /* BallNet.mlmodel */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -64,6 +66,8 @@
 		B5543B6BED0A9997FF5003A8 /* UploadManagerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadManagerView.swift; sourceTree = "<group>"; };
 		9C1DA1DAF22376DF93C7CB32 /* InspectionReportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectionReportView.swift; sourceTree = "<group>"; };
 		F069BBAC7BA3017A1AEDBB0C /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
+		B41A7E0C2D3F4A5B6C7D8E9F /* BallPredictor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BallPredictor.swift; sourceTree = "<group>"; };
+		C52B8F1D3E4A5B6C7D8E9FA0 /* BallNet.mlmodel */ = {isa = PBXFileReference; lastKnownFileType = file.mlmodel; path = BallNet.mlmodel; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -113,6 +117,7 @@
 				1BA271727D4D355F0D91FFB7 /* BooneConfiguration.swift */,
 				DF9C7060FCA6B274E82FFD40 /* ChunkedUploadService.swift */,
 				8C5E04828610ECE394C54482 /* WorkspaceService.swift */,
+				B41A7E0C2D3F4A5B6C7D8E9F /* BallPredictor.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -148,6 +153,7 @@
 			isa = PBXGroup;
 			children = (
 				24093A7E1A7E7CEE95C0843C /* Assets.xcassets */,
+				C52B8F1D3E4A5B6C7D8E9FA0 /* BallNet.mlmodel */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -251,6 +257,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BE2B346E2F29849BEA9EBBCB /* Assets.xcassets in Resources */,
+				C52B8F1D3E4A5B6C7D8E9FA1 /* BallNet.mlmodel in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -284,6 +291,7 @@
 				103B5E37216BD8C3C5CFD872 /* UploadManagerView.swift in Sources */,
 				3F352F6CCAD7BE1D2DB936B1 /* InspectionReportView.swift in Sources */,
 				25753F71523C30D34E1EA7A8 /* WorkspaceView.swift in Sources */,
+				B41A7E0C2D3F4A5B6C7D8EA0 /* BallPredictor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
