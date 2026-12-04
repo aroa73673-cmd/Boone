@@ -43,11 +43,11 @@ final class BallPredictorViewModel: ObservableObject {
 
     private let model: MLModel?
 
-    nonisolated init() {
+    init() {
         model = Self.loadModel()
     }
 
-    nonisolated private static func loadModel() -> MLModel? {
+    private static func loadModel() -> MLModel? {
         guard let url = Bundle.main.url(forResource: "BallNet", withExtension: "mlmodelc") else {
             return nil
         }
